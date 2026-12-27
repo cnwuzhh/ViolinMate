@@ -17,7 +17,7 @@ public class ActivityTest {
   Field f=Main.class.getDeclaredField("score");f.setAccessible(true);ScoreView v=(ScoreView)f.get(a);
   View page=(View)v.getParent().getParent();page.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));page.layout(0,0,w,h);
   System.out.println(w+"x"+h+" score: "+v.getWidth()+"x"+v.getHeight());assertTrue(v.getHeight()>110);
-  int duration=0;for(int[] n:v.notes())duration+=n[1];assertEquals(32,duration);assertEquals(78,v.target());
+  int duration=0;for(int[] n:v.notes())duration+=n[1];assertEquals(192,duration);assertEquals(78,v.target());
   v.edit("downbow");v.edit("up");v.edit("insert");v.edit("undo");v.load("rieding",null);assertEquals(79,v.target());assertEquals(17,v.notes().length);
  }
 }

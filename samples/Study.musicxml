@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+<work><work-title>换弦小练习 · 连弓、休止与三连音</work-title></work>
+<part-list><score-part id="P1"><part-name>Violin</part-name></score-part></part-list>
+<part id="P1">
+<measure number="1">
+<attributes><divisions>12</divisions><key><fifths>2</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><slur type="start"/><technical><down-bow/><fingering>0</fingering><other-technical>ViolinMate:position=1</other-technical><other-technical>ViolinMate:region=1</other-technical></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><slur type="stop"/><technical><fingering>1</fingering></technical></notations></note>
+<note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><slur type="start"/><technical><up-bow/><fingering>2</fingering></technical></notations></note>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><slur type="stop"/><technical><fingering>3</fingering></technical></notations></note>
+</measure>
+<measure number="2">
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>6</duration><type>eighth</type><notations><slur type="start"/><technical><down-bow/><fingering>0</fingering></technical></notations></note>
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>6</duration><type>eighth</type><notations><slur type="stop"/><technical><fingering>1</fingering></technical></notations></note>
+<note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>6</duration><type>eighth</type><notations><slur type="start"/><technical><up-bow/><fingering>2</fingering></technical></notations></note>
+<note><pitch><step>D</step><octave>5</octave></pitch><duration>6</duration><type>eighth</type><notations><slur type="stop"/><technical><fingering>3</fingering></technical></notations></note>
+<note><pitch><step>E</step><octave>5</octave></pitch><duration>12</duration><type>quarter</type><notations><technical><down-bow/><fingering>4</fingering></technical></notations></note>
+<note><rest/><duration>12</duration><type>quarter</type></note>
+</measure>
+<measure number="3">
+<note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations><slur type="start"/><tuplet type="start"/><technical><up-bow/><fingering>3</fingering></technical></notations></note>
+<note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations><technical><fingering>2</fingering></technical></notations></note>
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations><slur type="stop"/><tuplet type="stop"/><technical><fingering>1</fingering></technical></notations></note>
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><technical><down-bow/><fingering>0</fingering></technical></notations></note>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>3</duration><type>16th</type><notations><technical><up-bow/><fingering>3</fingering></technical></notations></note>
+<note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>3</duration><type>16th</type><notations><technical><down-bow/><fingering>2</fingering></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>3</duration><type>16th</type><notations><technical><up-bow/><fingering>1</fingering></technical></notations></note>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration><type>16th</type><notations><technical><down-bow/><fingering>0</fingering></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>12</duration><type>quarter</type><notations><technical><up-bow/><fingering>1</fingering></technical></notations></note>
+</measure>
+<measure number="4">
+<note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>18</duration><type>quarter</type><dot/><notations><slur type="start"/><technical><down-bow/><fingering>2</fingering></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>6</duration><type>eighth</type><notations><slur type="stop"/><technical><fingering>1</fingering></technical></notations></note>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration><type>half</type><notations><technical><up-bow/><fingering>0</fingering><other-technical>ViolinMate:position=1</other-technical><other-technical>ViolinMate:region=1</other-technical></technical></notations></note>
+</measure>
+</part></score-partwise>

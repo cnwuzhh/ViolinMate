@@ -1,0 +1,234 @@
+package org.violinmate;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.pdf.PdfDocument;
+import java.io.IOException;
+import java.io.OutputStream;
+import org.violinmate.ScoreData.Note;
+import org.violinmate.ScoreData.Stroke;
+
+/** Device-independent stave coordinates shared by the screen, touch hit-testing and print. */
+final class ScorePage {
+    private static final int INK=0xff203543, TEAL=0xff007d72, GOLD=0xffa25b22;
+    private static final int[] SHARP={8,5,9,6,3,7,4}, FLAT={4,7,3,6,2,5,1};
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path=new Path();
+    private ScoreData data;
+    private float left,right,top;
+    float row=1;
+    private int[] starts={0,1}, lineOf={0};
+    private float[] widths={44};
+    private int count=1;
+    ScorePage(){p.setTextAlign(Paint.Align.CENTER);}
+    void layout(ScoreData score,float width) {
+        data=score;
+        left=74+Math.abs(data.fifths)*10;
+        right=width-9;
+        // Keep complete measures together where possible. For oversized bars, break only
+        // when the whole bar cannot fit on a row, and never leave a one-note tail by design.
+        int capacity=Math.max(1,(int)((right-left)/44));
+        int n=data.notes.size();
+        starts=new int[n+1];lineOf=new int[n];widths=new float[n];count=0;
+        for(int first=0;first<n;){
+            int remaining=n-first;
+            int required=(remaining+capacity-1)/capacity;
+            int last=Math.min(n,first+capacity);
+            if(last<n){
+                float ideal=remaining/(float)required;
+                float best=Float.MAX_VALUE;
+                for(int j=first+1;j<=Math.min(n-1,first+capacity);j++){
+                    if(data.notes.get(j-1).bar==data.notes.get(j).bar)continue;
+                    int used=j-first;
+                    float cost=Math.abs(used-ideal)+(remaining-used>(required-1)*capacity ? capacity*.3f:0);
+                    if(cost<best){best=cost;last=j;}
+                }
+            }
+            starts[count]=first;
+            widths[count]=Math.min(92,(right-left)/(last-first));
+            java.util.Arrays.fill(lineOf,first,last,count);
+            first=last;count++;
+        }
+        starts[count]=n;
+        int high=8,low=0;
+        for(Note note:data.notes) {high=Math.max(high,note.step);low=Math.min(low,note.step);}
+        top=62+(high-8)*5;
+        row=top+85-low*5;
+    }
+    int rows() { return data==null?0:count; }
+    int line(int i){return lineOf[ScoreData.bound(i,0,lineOf.length-1)];}
+    float staff(int r) { return r*row+top; }
+    float x(int i) { int r=line(i);return left+(i-starts[r]+.5f)*widths[r]; }
+    int hit(float px,float py) {
+        int r=ScoreData.bound((int)(py/row),0,rows()-1);
+        return ScoreData.bound(starts[r]+(int)((px-left)/widths[r]),starts[r],starts[r+1]-1);
+    }
+    private void pen(int color,float width) {
+        p.setColor(color);p.setStyle(width==0?Paint.Style.FILL:Paint.Style.STROKE);p.setStrokeWidth(width);
+    }
+    private void label(Canvas c,String text,float x,float y,int color,float size) {
+        pen(color,0);p.setTextSize(size);c.drawText(text,x,y,p);
+    }
+    private void clef(Canvas c,float y) {
+        c.save(); c.translate(25,y);
+        pen(INK,2.2f);
+        path.reset(); path.moveTo(1,37); path.cubicTo(-14,29,2,15,10,26);
+        path.cubicTo(21,43,-12,50,-13,30); path.cubicTo(-14,15,17,4,5,-17);
+        path.cubicTo(-8,-8,4,22,6,50); path.cubicTo(7,62,-10,59,-6,51);
+        c.drawPath(path,p);pen(INK,0);c.drawCircle(-5,51,3,p);c.restore();
+        for(int i=0;i<Math.abs(data.fifths);i++) {
+            boolean sharp=data.fifths>0;
+            int step=sharp?SHARP[i]:FLAT[i];
+            accidental(c,sharp?1:-1,49+i*10,y+(8-step)*5,INK);
+        }
+        label(c,String.valueOf(data.beats),left-15,y+17,INK,18);
+        label(c,String.valueOf(data.unit),left-15,y+37,INK,18);
+    }
+    // Vector marks avoid missing musical glyphs on some Android system fonts.
+    private void accidental(Canvas c,int type,float x,float y,int color) {
+        pen(color,1.35f);
+        if(type==-1) {
+            path.reset();path.moveTo(x-2,y-12);path.lineTo(x-2,y+4);
+            path.cubicTo(x+8,y-2,x+2,y-7,x-2,y-2);c.drawPath(path,p);return;
+        }
+        c.drawLine(x-2,y-8,x-2,y+(type==1?9:4),p);
+        c.drawLine(x+2,y-(type==1?9:4),x+2,y+8,p);
+        pen(color,2.1f);
+        int w=type==1?4:2;
+        c.drawLine(x-w,y-2,x+w,y-4,p);c.drawLine(x-w,y+4,x+w,y+2,p);
+    }
+    void draw(Canvas c,int first,int end,int cursor,int a,int b,Stroke current) {
+        for(int r=first;r<end;r++) {
+            float base=r*row,y=staff(r);
+            int start=starts[r],limit=starts[r+1];
+            float cell=widths[r];
+            if(a>=0 && a<limit && b>=start) {
+                float l=x(Math.max(a,start))-cell/2, h=x(Math.min(b,limit-1))+cell/2;
+                pen(0xffffedc9,0);c.drawRoundRect(l,base+2,h,base+row-2,8,8,p);
+                pen(GOLD,2);c.drawLine(l,base+row-4,h,base+row-4,p);
+            }
+            if(cursor>=start && cursor<limit) {
+                float l=x(cursor)-cell/2;
+                pen(0xffd7f3eb,0);c.drawRoundRect(l,base+5,l+cell,base+row-6,8,8,p);
+                pen(TEAL,2);c.drawLine(l+5,base+row-7,l+cell-5,base+row-7,p);
+            }
+            pen(0xff82909a,.9f);
+            for(int j=0;j<5;j++)c.drawLine(9,y+j*10,right,y+j*10,p);
+            c.drawLine(9,y,9,y+40,p);
+            if(limit==data.notes.size() || data.notes.get(limit).bar!=data.notes.get(limit-1).bar)c.drawLine(right,y,right,y+40,p);
+            if(limit==data.notes.size()){pen(INK,2.8f);c.drawLine(right-4,y,right-4,y+40,p);}
+            clef(c,y);
+            for(int i=start;i<limit;i++) {
+                float x=x(i);
+                Note n=data.notes.get(i);
+                if(i==start || n.bar!=data.notes.get(i-1).bar) {
+                    float line=x-cell/2;
+                    if(i>start){pen(INK,1.1f);c.drawLine(line,y,line,y+40,p);}
+                    label(c,String.valueOf(n.bar+1),i==start?20:line,y-11,0xff607981,10);
+                }
+                if(i==a || i==b)label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
+                drawNote(c,n,x,y,base,i==cursor);
+            }
+            // Draw one continuous arc for each run, carrying it across line/page breaks.
+            int i=start;
+            while(i<limit) {
+                boolean carry=i==start && i>0 && data.notes.get(i-1).slur;
+                int j=i;
+                while(j<limit && data.notes.get(j).slur)j++;
+                if(carry || j!=i) {
+                    float l=carry?left:x(i),h=j==limit?right:x(j),sy=base+row-32;
+                    pen(TEAL,1.5f);path.reset();path.moveTo(l,sy);
+                    path.quadTo((l+h)/2,sy+14,h,sy);c.drawPath(path,p);
+                }
+                i=j+1;
+            }
+        }
+        for(Stroke stroke:data.ink)drawStroke(c,stroke,first,end);
+        if(current!=null)drawStroke(c,current,first,end);
+    }
+    private void drawStroke(Canvas c,Stroke s,int first,int end) {
+        int r=line(s.anchor);
+        if(r<first || r>=end || s.xy.isEmpty())return;
+        float x=x(s.anchor),y=staff(r);
+        pen(0xffb63a46,2.1f);
+        if(s.xy.size()==2) {pen(0xffb63a46,0);c.drawCircle(x+s.xy.get(0),y+s.xy.get(1),1.5f,p);return;}
+        path.reset();path.moveTo(x+s.xy.get(0),y+s.xy.get(1));
+        for(int i=2;i<s.xy.size();i+=2)path.lineTo(x+s.xy.get(i),y+s.xy.get(i+1));
+        c.drawPath(path,p);
+    }
+    private void drawNote(Canvas c,Note n,float x,float staff,float base,boolean active) {
+        int color=active?TEAL:INK,len=n.base(),s=n.step;
+        float y=staff+(8-s)*5;
+        if(n.triplet())label(c,"3",x,base+50,INK,12);
+        if(n.dotted()){pen(color,0);c.drawCircle(x+11,y-((s&1)==0?5:0),2,p);}
+        if(n.pitch==0){rest(c,x,staff,len,color);return;}
+        pen(color,1.2f);
+        for(int j=10;j<=s;j+=2)c.drawLine(x-9,staff+(8-j)*5,x+9,staff+(8-j)*5,p);
+        for(int j=-2;j>=s;j-=2)c.drawLine(x-9,staff+(8-j)*5,x+9,staff+(8-j)*5,p);
+        if(n.accidental!=0)accidental(c,n.accidental,x-14,y,color);
+        c.save();c.rotate(-20,x,y);pen(color,len>=24?2:0);
+        c.drawOval(x-6.4f,y-4.1f,x+6.4f,y+4.1f,p);c.restore();
+        if(len<48) {
+            int dir=s>=4?1:-1;
+            float sx=x-dir*5.7f,sy=y+dir*29;
+            pen(color,1.6f);c.drawLine(sx,y,sx,sy,p);
+            for(int j=0;j<(len<=3?2:len<=6?1:0);j++) {
+                float y0=sy-dir*j*7;
+                path.reset();path.moveTo(sx,y0);path.cubicTo(sx+3,y0-dir*8,sx+13,y0-dir*8,sx+8,y0-dir*17);
+                pen(color,2.3f);c.drawPath(path,p);
+            }
+        }
+        if(n.finger>=0)label(c,String.valueOf(n.finger),x+(n.position==0?0:10),base+34,TEAL,13);
+        if(n.position>0)label(c,ScoreData.POSITIONS[n.position],x-(n.finger>=0?7:0),base+34,INK,12);
+        if(n.region>0)label(c,ScoreData.REGIONS[n.region],x,base+row-11,GOLD,11);
+        if(n.bow!=0) {
+            pen(GOLD,1.9f);float b=base+9;
+            path.reset();
+            if(n.bow==1){path.moveTo(x-5,b+9);path.lineTo(x-5,b);path.lineTo(x+5,b);path.lineTo(x+5,b+9);}
+            else {path.moveTo(x-5,b);path.lineTo(x,b+10);path.lineTo(x+5,b);}
+            c.drawPath(path,p);
+        }
+    }
+    private void rest(Canvas c,float x,float y,int length,int color) {
+        if(length>=24) {
+            float t=y+(length>=48?10:15);
+            pen(color,0);c.drawRect(x-6,t,x+6,t+5,p);
+        } else if(length>=12) {
+            pen(color,2.8f);path.reset();path.moveTo(x-3,y+6);path.lineTo(x+4,y+15);
+            path.lineTo(x-3,y+21);path.lineTo(x+4,y+28);path.quadTo(x-8,y+24,x-2,y+34);c.drawPath(path,p);
+        } else {
+            pen(color,1.8f);c.drawLine(x+5,y+10,x-2,y+32,p);
+            for(int i=0;i<(length<=3?2:1);i++) {
+                float px=x-i*3,py=y+12+i*8;
+                pen(color,0);c.drawCircle(px-3,py,2.8f,p);
+                pen(color,1.6f);path.reset();path.moveTo(px-4,py+1);path.quadTo(px,py+7,px+5,py-2);c.drawPath(path,p);
+            }
+        }
+    }
+    private static final float PRINT_SCALE=.64f;
+    private int perPage() {return Math.max(1,(int)(742/(PRINT_SCALE*row)));}
+    int pageCount() {return (rows()+perPage()-1)/perPage();}
+    void printPage(Canvas c,String title,int n) {
+        c.save();c.clipRect(30,12,565,53);
+        label(c,title==null?"ViolinMate":title,297,38,INK,16);c.restore();
+        label(c,"ViolinMate    ·    "+(n+1)+" / "+pageCount(),297,821,TEAL,10);
+        c.save();c.clipRect(20,53,575,802);c.translate(30,55);c.scale(PRINT_SCALE,PRINT_SCALE);
+        int first=n*perPage();
+        c.translate(0,-first*row);
+        draw(c,first,Math.min(rows(),first+perPage()),-1,-1,-1,null);
+        c.restore();
+    }
+    static void export(ScoreData score,OutputStream out,String title) throws IOException {
+        ScorePage page=new ScorePage();page.layout(score,835);
+        PdfDocument doc=new PdfDocument();
+        try {
+            for(int n=0;n<page.pageCount();n++) {
+                PdfDocument.Page sheet=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,n+1).create());
+                try {page.printPage(sheet.getCanvas(),title,n);}
+                finally {doc.finishPage(sheet);}
+            }
+            doc.writeTo(out);
+        } finally {doc.close();}
+    }
+}

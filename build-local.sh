@@ -9,12 +9,12 @@ OUT=$(mktemp -d "$PWD/build/local-XXXXXX")
 mkdir -p build "$OUT"/{dex,classes,tests}
 javac -encoding UTF-8 --release 8 -cp "$JAR" -d "$OUT/classes" app/src/main/java/org/violinmate/*.java
 javac --release 8 -cp "$JAR:$OUT/classes" -d "$OUT/tests" tests/*.java
-for c in RecognitionTest org.violinmate.PracticeTest SheetTest; do java -ea -cp "$JAR:$OUT/classes:$OUT/tests" "$c"; done
+for c in RecognitionTest org.violinmate.PracticeTest SheetTest MusicXmlTest org.violinmate.PlayerTest; do java -ea -cp "$JAR:$OUT/classes:$OUT/tests" "$c"; done
 "$TOOLS/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
 sed 's/<manifest /<manifest package="org.violinmate" /' app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 VERSION_CODE=$(awk '$1=="versionCode"{print $2}' app/build.gradle)
 VERSION_NAME=$(awk '$1=="versionName"{print $2}' app/build.gradle | tr -d "'")
-"$TOOLS/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$OUT/res.zip"
+"$TOOLS/aapt2" link -A app/src/main/assets -o "$OUT/base.apk" -I "$JAR" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$OUT/res.zip"
 jar cf "$OUT/app.jar" -C "$OUT/classes" .
 "$TOOLS/d8" --min-api 26 --lib "$JAR" --output "$OUT/dex" "$OUT/app.jar"
 jar uf "$OUT/base.apk" -C "$OUT/dex" classes.dex
