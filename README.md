@@ -1,6 +1,12 @@
-# 琴伴 ViolinMate · Android 0.1.0
+# 琴伴 ViolinMate · Android 0.1.1
 
-面向使用纸质教材的小提琴学生。Android 8.0+，本机运行；无需账号、后端或网络权限。首版是单声部练习工具，不是专业排谱或考级评分软件。
+面向使用纸质教材的小提琴学生。Android 8.0+，本机运行；无需账号或自建后端，练琴和识谱可离线使用。首版是单声部练习工具，不是专业排谱或考级评分软件。
+
+## 安装与更新
+
+[下载最新 APK](https://github.com/cnwuzhh/ViolinMate/releases/latest/download/ViolinMate.apk) · [版本记录](https://github.com/cnwuzhh/ViolinMate/releases)
+
+从 0.1.1 起，向左滑动顶部工具栏，点「检查更新」。仅此操作会联网请求 GitHub 最新正式版信息，不上传照片、乐谱或录音。发现新版后由用户选择在浏览器下载并确认安装，无后台安装。0.1.0 用户需手动下载一次。若系统提示签名冲突，请勿直接卸载，避免丢失本地曲库。
 
 ## 5 分钟试用
 

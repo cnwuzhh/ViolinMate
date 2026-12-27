@@ -51,6 +51,7 @@ public class Main extends Activity {
         reference=library.getInt("hz",440);
         boolean compact=getResources().getConfiguration().screenHeightDp<500;
         LinearLayout head=row();accent(button(head,"曲库",v->catalog()));button(head,"拍照",v->camera());button(head,"导入照片",v->pick());button(head,"新谱",v->create(null,null));button(head,"曲目信息",v->details());button(head,"帮助",v->help());
+        button(head,"检查更新",v->Updates.check(this,(Button)v));
         title=text("",18);title.setTypeface(Typeface.DEFAULT_BOLD);title.setSingleLine();page.addView(title);
         LinearLayout desk=new LinearLayout(this);desk.setOrientation(getResources().getConfiguration().orientation==2?0:1);
         original=new ImageView(this);original.setScaleType(ImageView.ScaleType.FIT_CENTER);original.setBackgroundColor(0xffdededa);original.setOnClickListener(v->zoom());
