@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
-import android.widget.Button;
 import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -98,9 +97,8 @@ final class Updates {
         }
     }
 
-    static void check(Activity activity, Button button) {
-        button.setEnabled(false);
-        button.setText("检查中…");
+    static void check(Activity activity) {
+        Toast.makeText(activity,"正在检查更新…",Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             Result result;
             try {
@@ -112,8 +110,6 @@ final class Updates {
             Result r = result;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
-                button.setText("检查更新");
-                button.setEnabled(true);
                 AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
                         .setTitle(r.title).setMessage(r.message).setNegativeButton("关闭", null);
                 if (r.link != null) dialog.setPositiveButton(r.action, (d, i) -> {

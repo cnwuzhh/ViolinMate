@@ -20,7 +20,12 @@ public class Main extends Activity {
     private TextView title,status,tempo;
     private Button sound,repeat,clickButton,pen,section;
     ImageView original;
-    private LinearLayout page,tools;
+    private FrameLayout page;
+    private LinearLayout tools,dock,header;
+    private View strip;
+    private Button transport,hide;
+    private boolean running;
+    private final Runnable hideHint=()->status.setVisibility(View.GONE);
     String id;
     private int bpm,reference,preBars,division,speedStep,mode,requested;
     private int start=-1,end=-1,from,to,practiceTempo,round,session,locked;
@@ -64,59 +69,98 @@ public class Main extends Activity {
         bpm=library.getInt("tempo",80);reference=library.getInt("hz",440);
         preBars=library.getInt("pre",0);division=library.getInt("division",1);speedStep=library.getInt("step",0);
         violin=library.getBoolean("violin",true);click=library.getBoolean("click",false);
-        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setBackgroundColor(0xfff2f5f2);
+        page=new FrameLayout(this);page.setBackgroundColor(0xfffffdf7);
         page.setOnApplyWindowInsetsListener((v,w)->{
-            v.setPadding(dp(6)+w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop()+dp(3),dp(6)+w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom()+dp(3));return w;
+            if(Build.VERSION.SDK_INT>=28 && w.getDisplayCutout()!=null){
+                DisplayCutout cut=w.getDisplayCutout();
+                v.setPadding(cut.getSafeInsetLeft(),cut.getSafeInsetTop(),cut.getSafeInsetRight(),cut.getSafeInsetBottom());
+            }else v.setPadding(0,0,0,0);
+            return w;
         });
-        setContentView(page);
-        boolean compact=getResources().getConfiguration().screenHeightDp<500;
-        LinearLayout head=row(page);
-        toggle(button(head,"曲库",v->catalog()),true);
-        button(head,"文件",v->files.choose());button(head,"拍照",v->files.camera(false));
-        button(head,"续页",v->files.more());button(head,"原图",v->files.pages());
-        button(head,"调音",v->requestMic(1));button(head,"帮助",v->help());
-        button(head,"检查更新",v->Updates.check(this,(Button)v));
-        title=text("",18);title.setTypeface(Typeface.DEFAULT_BOLD);title.setSingleLine();
-        title.setOnClickListener(v->files.choose());if(!compact)page.addView(title);
+        setContentView(page);immersive();
         LinearLayout desk=new LinearLayout(this);
         desk.setOrientation(getResources().getConfiguration().orientation==2?0:1);
         original=new ImageView(this);original.setScaleType(ImageView.ScaleType.FIT_CENTER);original.setBackgroundColor(0xffdededa);
         original.setOnClickListener(v->files.zoom());original.setOnLongClickListener(v->{files.pages();return true;});
         score=new ScoreView(this);files=new LibraryFiles(this,library,score);
-        score.setOnClickListener(v->{if(mode==0)hint(score.getContentDescription().toString());});
+        score.setOnClickListener(v->{if(!running)hint(score.getContentDescription().toString());else showControls(true);});
+        score.blankTap=()->showControls(dock.getVisibility()!=View.VISIBLE);
+        score.afterPitch=()->{
+            hint("已改为 "+TunerView.name(score.target())+"      撤销");
+            status.setOnClickListener(v->edit("undo"));
+        };
         for(View surface:new View[]{original,score})desk.addView(surface,new LinearLayout.LayoutParams(desk.getOrientation()==0?0:-1,desk.getOrientation()==0?-1:0,1));
-        page.addView(desk,new LinearLayout.LayoutParams(-1,0,1));
-        status=text("",15);status.setSingleLine();status.setTextColor(TEAL);page.addView(status);
-        if(compact){tools=head;}else{
-            LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);page.addView(bar);
-            section=button(bar,"练习 ▾",v->switchTools());
-            tools=row(bar);
-        }
-        if(compact)section=button(head,"编谱 ▾",v->switchTools());
-        if(!compact)populate(0);else practiceTools(head);
-        LinearLayout controls=row(page);
-        button(controls,"回首",v->{stop();score.select(hasRange()?start:0);});
-        toggle(button(controls,"示范",v->demo(false)),true);
-        toggle(button(controls,"跟练",v->requestMic(2)),true);
-        button(controls,"停止",v->stop());
+        page.addView(desk,new FrameLayout.LayoutParams(-1,-1));
+        header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setBackgroundColor(0xfafffdf7);
+        button(header,"曲库",v->catalog());
+        title=text("",16);title.setTypeface(Typeface.DEFAULT_BOLD);title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setOnClickListener(v->catalog());header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        button(header,"文件",v->files.choose());button(header,"更多",v->more());
+        page.addView(header,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        dock=new LinearLayout(this);dock.setOrientation(LinearLayout.VERTICAL);dock.setGravity(Gravity.CENTER_HORIZONTAL);
+        dock.setBackground(box(0xfafffdf7));dock.setElevation(dp(5));
+        page.addView(dock,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        tools=row(dock);strip=(View)tools.getParent();strip.setVisibility(View.GONE);
+        LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);dock.addView(controls);
+        section=button(controls,"工具",v->switchTools());
+        transport=button(controls,"示范",v->{if(running)stop();else demo(false);});toggle(transport,true);
+        button(controls,"跟练",v->requestMic(2));
         tempo=button(controls,"速度",v->settings());
-        button(controls,"听一句",v->requestMic(3));button(controls,"跳过",v->skip());
-        if(compact)button(controls,"编谱 ▾",v->switchTools());
+        hide=button(controls,"收起",v->showControls(false));
+        for(int i=0;i<controls.getChildCount();i++){
+            Button b=(Button)controls.getChildAt(i);b.setPadding(dp(8),0,dp(8),0);b.setMaxLines(1);
+            b.setMinWidth(dp(48));b.setMinimumWidth(dp(48));
+        }
+        status=text("",14);status.setSingleLine();status.setTextColor(Color.WHITE);status.setBackground(box(0xf2203543));
+        FrameLayout.LayoutParams notice=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+        page.addView(status,notice);
+        populate(0);showControls(false);
         seed();seedEtude();open(library.getString("last","rieding"));
         if(state!=null&&id.equals(state.getString("id"))){
             score.select(state.getInt("cursor"));start=state.getInt("start",-1);end=state.getInt("end",-1);
             if(hasRange())score.range(start,end);loop=state.getBoolean("loop");refresh();
         }
     }
+    private void immersive(){
+        Window w=getWindow();
+        if(Build.VERSION.SDK_INT>=30){
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller=w.getInsetsController();
+            if(controller!=null){
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        }else w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive();}
+    private void showControls(boolean show){
+        status.setVisibility(View.GONE);
+        header.setVisibility(show?View.VISIBLE:View.GONE);dock.setVisibility(show?View.VISIBLE:View.GONE);
+        if(!show){strip.setVisibility(View.GONE);write(false);section.setText("工具");immersive();}
+        score.overlay(show?dp(48):0,show?dp(strip.getVisibility()==View.VISIBLE?96:48):0);
+    }
+    private void more(){
+        new AlertDialog.Builder(this).setTitle("更多").setItems(new String[]{"调音器","节拍器","速度、调号与预备拍","听一句","使用帮助","检查更新"},(d,i)->{
+            switch(i){
+                case 0:requestMic(1);break;
+                case 1:demo(true);break;
+                case 2:settings();break;
+                case 3:requestMic(3);break;
+                case 4:help();break;
+                case 5:Updates.check(this);break;
+            }
+        }).show();
+    }
+    @Override public void onBackPressed(){
+        if(running)stop();else if(dock.getVisibility()==View.VISIBLE)showControls(false);
+        else if(original.isShown())files.show(0,false);else super.onBackPressed();
+    }
     private void switchTools(){
-        String[] labels={"练习 · 选段 / 节拍器","音符 · 时值 / 调拍号","弓法 · 指法 / 把位","批注 · 手写"};
-        new AlertDialog.Builder(this).setTitle("工具栏").setItems(labels,(d,i)->{
-            if(getResources().getConfiguration().screenHeightDp<500){
-                if(i==0){((HorizontalScrollView)tools.getParent()).fullScroll(View.FOCUS_RIGHT);return;}
-                String[][] pairs=actions(i);
-                String[] names=new String[pairs.length];for(int j=0;j<names.length;j++)names[j]=pairs[j][0];
-                new AlertDialog.Builder(this).setTitle(labels[i]).setItems(names,(dialog,k)->edit(pairs[k][1])).show();
-            }else populate(i);
+        String[] labels={"练习与选段","音符与时值","弓法与指法","手写批注","关闭工具栏"};
+        new AlertDialog.Builder(this).setTitle("选择工具").setItems(labels,(d,i)->{
+            if(i==4){strip.setVisibility(View.GONE);write(false);section.setText("工具");showControls(true);}
+            else populate(i);
         }).show();
     }
     private String[][] actions(int index){
@@ -126,8 +170,9 @@ public class Main extends Activity {
     }
     private void populate(int index){
         tools.removeAllViews();pen=null;
+        strip.setVisibility(View.VISIBLE);showControls(true);
         if(index!=3)write(false);
-        section.setText(new String[]{"练习 ▾","音符 ▾","弓法 ▾","批注 ▾"}[index]);
+        section.setText(new String[]{"练习","音符","弓法","批注"}[index]);
         if(index==0)practiceTools(tools);
         else for(String[] pair:actions(index)){
             Button b=button(tools,pair[0],v->edit(pair[1]));if(pair[1].equals("ink")){pen=b;toggle(b,writing);}
@@ -135,6 +180,8 @@ public class Main extends Activity {
         ((HorizontalScrollView)tools.getParent()).scrollTo(0,0);
     }
     private void practiceTools(LinearLayout line){
+        button(line,"回首",v->{stop();score.select(hasRange()?start:0);});
+        button(line,"听一句",v->requestMic(3));button(line,"跳过",v->skip());
         sound=button(line,"音色",v->{stop();violin=!violin;library.edit().putBoolean("violin",violin).apply();refresh();});
         repeat=button(line,"循环",v->{stop();loop=!loop;refresh();});
         button(line,"本小节",v->selectBar());button(line,"设 A",v->edit("a"));button(line,"设 B",v->edit("b"));
@@ -208,8 +255,8 @@ public class Main extends Activity {
     }
     void open(String key){
         stop();id=key;library.edit().putString("last",id).apply();write(false);score.load(id,null);
-        resetSelection();files.show(0,true);
-        if(files.count()==0)hint("点音符选起点 · 工具栏可左右滑动");
+        resetSelection();files.show(0,false);showControls(false);
+        hint("轻点空白处显示工具，上下拖动音符改音高");
     }
     private void catalog(){
         stop();ArrayList<String> ids=new ArrayList<>();
@@ -221,7 +268,7 @@ public class Main extends Activity {
     }
     void refresh(){
         title.setText((hasRange()?"A–B "+(start+1)+"–"+(end+1)+"   ·   ":"")+name(id));
-        tempo.setText(bpm+" BPM  ·  "+score.beats()+"/"+score.unit());
+        tempo.setText(bpm+" BPM");
         sound.setText(violin?"小提琴":"钢琴");
         repeat.setText(loop?"循环 开":"循环 关");toggle(repeat,loop);
         clickButton.setText(click?"伴拍 开":"伴拍 关");toggle(clickButton,click);
@@ -262,13 +309,19 @@ public class Main extends Activity {
             library.edit().putInt("tempo",bpm).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint("已保存练习设置");
         }).show();
     }
-    void hint(String message){status.setText(message);}
+    void hint(String message){
+        status.setOnClickListener(null);status.setClickable(false);status.setText(message);status.removeCallbacks(hideHint);
+        int margin=dock.getVisibility()==View.VISIBLE?(strip.getVisibility()==View.VISIBLE?104:56):12;
+        status.setTranslationY(-dp(margin));status.setVisibility(View.VISIBLE);
+        status.postDelayed(hideHint,2600);
+    }
     void stop(){
-        session++;audio.stop();mic.stop();mode=0;echo=false;hint("已停止");
+        session++;audio.stop();mic.stop();mode=0;echo=false;running=false;score.allowPitch(true);
+        transport.setText("示范");hint("已停止");
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void prepare(){
-        stop();write(false);
+        stop();write(false);running=true;score.allowPitch(false);transport.setText("停止");showControls(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         from=hasRange()?start:score.index();to=hasRange()?end:score.size()-1;
         practiceTempo=bpm;round=1;
@@ -361,6 +414,6 @@ public class Main extends Activity {
         super.onActivityResult(req,result,data);if(result==RESULT_OK)files.result(req,data);
     }
     private void help(){
-        message("琴伴 · 离线练习室","文件：新建、导入多页照片或 MusicXML、导出乐谱。拍照保持水平，识别后需校对节奏和变音。\n\n编谱：点「练习 ▾」切换音符、弓法或批注。手机横屏点「编谱 ▾」。各栏可左右滑动。先选音再设 A、B，选段可连弓、示范、循环。点 BPM 调节拍号、速度、预备拍和提速。\n\n跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区或本小节先示范后模仿，不评节奏。\n\n里丁 Op.35 第 5–8 小节摘编自 Mutopia #1781，Michael Fischer v. Mollard © 2011，CC BY 4.0，原页脚另标 3.0。\nhttps://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1781\nhttps://creativecommons.org/licenses/by/4.0/");
+        message("琴伴 · 离线练习室","轻点空白处显示菜单；「更多」中有调音器与检查更新。\n\n文件：新建、导入多页照片或 MusicXML、导出乐谱。拍照保持水平，识别后需校对节奏和变音。\n\n编谱：轻点谱面空白处呼出或隐藏工具，点「工具」切换练习、音符、弓法与批注。上下拖动符头按调号改音高，松手保存。拖空白处翻谱。各栏可左右滑动。先选音再设 A、B，选段可连弓、示范、循环。点 BPM 调节拍号、速度、预备拍和提速。\n\n跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区或本小节先示范后模仿，不评节奏。\n\n里丁 Op.35 第 5–8 小节摘编自 Mutopia #1781，Michael Fischer v. Mollard © 2011，CC BY 4.0，原页脚另标 3.0。\nhttps://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1781\nhttps://creativecommons.org/licenses/by/4.0/");
     }
 }

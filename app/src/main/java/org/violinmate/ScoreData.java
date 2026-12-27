@@ -83,6 +83,16 @@ final class ScoreData {
 
     private static final int[] NATURAL={0,2,4,5,7,9,11};
     private static final int[] SHARP_ORDER={3,0,4,1,5,2,6};
+    // One staff step is one letter name, with the current key signature applied.
+    int atStep(int step){
+        int degree=step+37;
+        int letter=Math.floorMod(degree,7);
+        int pitch=12*Math.floorDiv(degree,7)+NATURAL[letter];
+        for(int i=0;i<Math.abs(fifths);i++){
+            if(SHARP_ORDER[fifths<0?6-i:i]==letter)pitch+=Integer.signum(fifths);
+        }
+        return bound(pitch,1,127);
+    }
     /** Prefer spellings in the current key. 0 means no sign, 2 is a natural. */
     void prepare() {
         if(notes.isEmpty()) notes.add(new Note(69));

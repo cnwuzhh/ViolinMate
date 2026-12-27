@@ -16,6 +16,7 @@ final class ScorePage {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private ScoreData data;
+    Note preview;
     private float left,right,top;
     float row=1;
     private int[] starts={0,1}, lineOf={0};
@@ -41,10 +42,14 @@ final class ScorePage {
                 for(int j=first+1;j<=Math.min(n-1,first+capacity);j++){
                     if(data.notes.get(j-1).bar==data.notes.get(j).bar)continue;
                     int used=j-first;
+                    if(used==1 && capacity>=4 && first>0 && data.notes.get(first-1).bar==data.notes.get(first).bar)continue;
                     float cost=Math.abs(used-ideal)+(remaining-used>(required-1)*capacity ? capacity*.3f:0);
                     if(cost<best){best=cost;last=j;}
                 }
             }
+            if(last<n && last==first+capacity && capacity>=4 && last+1<=n &&
+                    data.notes.get(last-1).bar==data.notes.get(last).bar &&
+                    (last+1==n || data.notes.get(last+1).bar!=data.notes.get(last).bar))last--;
             starts[count]=first;
             widths[count]=Math.min(92,(right-left)/(last-first));
             java.util.Arrays.fill(lineOf,first,last,count);
@@ -63,6 +68,11 @@ final class ScorePage {
     int hit(float px,float py) {
         int r=ScoreData.bound((int)(py/row),0,rows()-1);
         return ScoreData.bound(starts[r]+(int)((px-left)/widths[r]),starts[r],starts[r+1]-1);
+    }
+    float headY(int i){return staff(line(i))+(8-data.notes.get(i).step)*5;}
+    boolean onHead(int i,float px,float py,float radius){
+        return Math.abs(px-x(i))<=Math.min(widths[line(i)]*.47f,radius)
+                && Math.abs(py-headY(i))<=radius;
     }
     private void pen(int color,float width) {
         p.setColor(color);p.setStyle(width==0?Paint.Style.FILL:Paint.Style.STROKE);p.setStrokeWidth(width);
@@ -128,7 +138,7 @@ final class ScorePage {
                     label(c,String.valueOf(n.bar+1),i==start?20:line,y-11,0xff607981,10);
                 }
                 if(i==a || i==b)label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
-                drawNote(c,n,x,y,base,i==cursor);
+                drawNote(c,i==cursor&&preview!=null?preview:n,x,y,base,i==cursor);
             }
             // Draw one continuous arc for each run, carrying it across line/page breaks.
             int i=start;
