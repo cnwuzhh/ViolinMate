@@ -110,7 +110,7 @@ final class Nextcloud {
     private static void require(Reply response,int... allowed)throws IOException{
         int code=response.status;for(int valid:allowed)if(code==valid)return;
         String reason;
-        if(code>=300&&code<400)reason=tr("已阻止重定向，请填写最终 HTTPS 根地址","Redirect blocked. Enter the final HTTPS site root");
+        if(code>=300&&code<400)reason=tr("已阻止重定向，请填写最终站点根地址","Redirect blocked. Enter the final site root");
         else switch(code){
             case 401:reason=tr("验证失败，请检查用户名和应用专用密码","Check username and app password");break;
             case 403:reason=tr("没有访问权限，请检查账号授权","Access denied. Check account permissions");break;
@@ -209,7 +209,7 @@ final class Nextcloud {
                 String raw=ref.getRawPath();if(raw==null||raw.toLowerCase(Locale.ROOT).contains("%2f"))return;
                 for(String part:ref.getPath().split("/"))if(part.equals(".")||part.equals(".."))return;
                 URI u=folder.resolve(ref);
-                if(!"https".equalsIgnoreCase(u.getScheme())||!folder.getHost().equalsIgnoreCase(u.getHost())||port(u)!=port(folder))return;
+                if(!folder.getScheme().equalsIgnoreCase(u.getScheme())||!folder.getHost().equalsIgnoreCase(u.getHost())||port(u)!=port(folder))return;
                 String path=u.getPath(),base=folder.getPath();
                 if(folderFlag){if(path.equals(base)||path.equals(base.substring(0,base.length()-1)))directory=true;return;}
                 if(!path.startsWith(base))return;
@@ -222,5 +222,5 @@ final class Nextcloud {
             }catch(URISyntaxException|IllegalArgumentException ignored){/* unrelated or invalid entry */}
         }
     }
-    private static int port(URI u){return u.getPort()<0?443:u.getPort();}
+    private static int port(URI u){return u.getPort()>=0?u.getPort():("http".equalsIgnoreCase(u.getScheme())?80:443);}
 }

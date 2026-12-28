@@ -1,4 +1,4 @@
-# 琴伴 ViolinMate · Android 0.5.0
+# 琴伴 ViolinMate · Android 0.5.1
 
 面向使用纸质教材的小提琴学生。Android 8.0+，本机运行；无需账号或自建后端，练琴和识谱可离线使用。当前是单声部练习工具，不是专业排谱或考级评分软件。
 
@@ -11,14 +11,14 @@
 ## 语言与 Nextcloud / Language & backup
 
 - **更多 → 语言 / Language**：默认跟随系统（中文或英文），也可指定简体中文、English。自建曲名、导出文件名和乐谱内容不翻译。
-- **更多或曲库 → Nextcloud 同步**：默认仅本地，不会读取手机上其他 App 的账号。填写最终 HTTPS 站点根地址（如 `https://example.org/nextcloud`，不是文件分享或 WebDAV 地址）、用户 ID 和在 Nextcloud 网页「个人设置 → 安全」创建的应用密码。账号在本机由 Android Keystore 加密保护；不接受 HTTP、证书错误或重定向。
+- **更多或曲库 → Nextcloud 同步**：默认仅本地，不会读取手机上其他 App 的账号。填写最终 HTTPS 或 HTTP 站点根地址（如 `https://example.org/nextcloud`，不是文件分享或 WebDAV 地址）、用户 ID 和在 Nextcloud 网页「个人设置 → 安全」创建的应用密码。账号在本机由 Android Keystore 加密保护；HTTP 需要确认明文传输风险（包括应用密码和自动备份），仅建议用于可信内网，如 `http://192.168.1.10:8080/nextcloud`。HTTPS 仍校验证书，不跟随重定向或自动降级。
 - 连接后立即尝试备份。以后随更改由 Android 在有网络时自动运行，系统省电或后台限制可能延迟；可用「立即备份」手动触发。断开账号保留本机与云端资料。自动备份可使用移动数据，**每次上传整个曲库**。
 - 云端 `/ViolinMate/` 是普通 ZIP 快照，不是端到端加密；使用可信服务器。每次安装独立保留最近 5 份成功的自动快照，手动备份和其他设备的快照不自动清理。备份包括曲库内的电子谱、弓指法、笔迹、草稿、教材照片、页码和练习偏好；不备份录音、密码、导入前的外部文件或设备语言。
 - **从 Nextcloud 恢复**：选版本，看日期、曲谱和图片数量，再合并。内容相同的跳过，冲突保留副本；本机设置优先。这是本机自动上传、按需拉取的版本备份，不是多设备实时双向编辑。只导入可信备份，确保设备有足够空间。单张图上限 16 MiB、原图共 512 MiB、谱与草稿等索引 12 MiB，最多 4096 首、8192 页。超限将报错，不做部分备份。
 
-**English**: More → Language switches between System, Chinese and English. More or Library → Nextcloud sync connects to your HTTPS site with a user ID and app password. Your library stays local. Automatic snapshots use `/ViolinMate/` on your server; to transfer scores, choose **Restore from Nextcloud** and confirm the merge. Archives are readable by the server. This is not real-time collaboration.
+**English**: More → Language switches between System, Chinese and English. More or Library → Nextcloud sync connects to your HTTPS or HTTP site with a user ID and app password. HTTP transfers credentials and data unencrypted; use only on a trusted network. Your library stays local. Automatic snapshots use `/ViolinMate/` on your server; to transfer scores, choose **Restore from Nextcloud** and confirm the merge. Archives are readable by the server. This is not real-time collaboration.
 
-## v0.5.0 快速试用
+## v0.5.1 快速试用
 
 [真机验收清单](TESTING.md) · [测试照片](samples/Etude.png) · [换弦小练习 MusicXML](samples/Study.musicxml) · [采样来源与许可](SAMPLES.md)
 

@@ -45,13 +45,14 @@ final class CloudAccount {
     private static String normalize(String value)throws IOException{
         try{
             URI u=new URI(value==null?"":value.trim());
-            if(!"https".equalsIgnoreCase(u.getScheme()) || u.getHost()==null || u.getRawUserInfo()!=null
+            boolean http="http".equalsIgnoreCase(u.getScheme());
+            if((!http&&!"https".equalsIgnoreCase(u.getScheme())) || u.getHost()==null || u.getRawUserInfo()!=null
                     || u.getRawQuery()!=null || u.getRawFragment()!=null || u.getPort()==0 || u.getPort()>65535
                     || u.getRawAuthority().endsWith(":") || u.getRawAuthority().contains("%"))throw new IllegalArgumentException();
             String path=u.getPath();
             if(path.contains("\ufffd") || path.contains("//") || path.split("/",-1).length!=u.getRawPath().split("/",-1).length)
                 throw new IllegalArgumentException();
-            StringBuilder clean=new StringBuilder("https://").append(u.getRawAuthority());
+            StringBuilder clean=new StringBuilder(http?"http://":"https://").append(u.getRawAuthority());
             for(String part:path.split("/")){
                 if(unsafe(part))throw new IllegalArgumentException();
                 if(!part.isEmpty())clean.append('/').append(segment(part));
@@ -59,8 +60,8 @@ final class CloudAccount {
             if(clean.length()>4096)throw new IllegalArgumentException();
             return clean.toString();
         }catch(IllegalArgumentException|URISyntaxException e){
-            throw new IOException(tr("请输入 HTTPS 站点根地址，可包含 Nextcloud 子目录，不含账号、参数或片段",
-                    "Enter the HTTPS site root, optionally with a Nextcloud subfolder, without credentials, query or fragment"));
+            throw new IOException(tr("请输入 HTTP 或 HTTPS 站点根地址，可包含 Nextcloud 子目录，不含账号、参数或片段",
+                    "Enter the HTTP or HTTPS site root, optionally with a Nextcloud subfolder, without credentials, query or fragment"));
         }
     }
     // RFC 3986 path segment, not a form field: a space must be %20, never '+'.

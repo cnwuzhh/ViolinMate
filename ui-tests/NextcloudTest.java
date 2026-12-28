@@ -51,7 +51,7 @@ public class NextcloudTest {
         assertEquals("https://dav.example.org:8443/%E7%90%B4%E8%B0%B1",a.server);
         assertEquals(a.server,new CloudAccount(a.server,a.user,"second").server);
         assertFalse(a.toString().contains("test-only"));
-        for(String url:new String[]{"http://host.tld","https://name:secret@host.tld",ROOT+"?pass=secret",ROOT+"#frag",
+        for(String url:new String[]{"ftp://host.tld","http://user@host.tld","https://name:secret@host.tld",ROOT+"?pass=secret",ROOT+"#frag",
                 ROOT+"/%2e%2e/data",ROOT+"/a%2Fb",ROOT+"/%0d%0A",ROOT+"/a\\b","https://example.org:65536"}){
             IOException ex=assertThrows(IOException.class,()->new CloudAccount(url,USER,"test-only"));
             assertFalse(ex.getMessage().contains("secret"));
@@ -59,6 +59,27 @@ public class NextcloudTest {
         for(String user:new String[]{"", "..", "a/b", "a:b", "a\\b", "a\nq"})
             assertThrows(IOException.class,()->new CloudAccount(ROOT,user,"test-only"));
         assertThrows(IOException.class,()->new CloudAccount(ROOT,USER,""));
+    }
+    @Test public void httpLanPortAndSubfolderPreservedAcrossTransfers()throws Exception{
+        CloudAccount account=new CloudAccount("HTTP://192.168.1.10:8080/nc/",USER,"test-only");
+        assertEquals("http://192.168.1.10:8080/nc",account.server);
+        String path=FOLDER.replace("nc%20server","nc"),base="http://192.168.1.10:8080"+path;
+        Nextcloud n=new Nextcloud(account,new OkHttpClient.Builder().addInterceptor(chain->{
+            Request req=chain.request();assertTrue(req.url().toString().startsWith(base));seen.add(req);
+            return replies.remove().request(req).build();
+        }).build());
+        reply(207,xml("").replace(FOLDER,path));n.connect();
+        reply(207,xml(entry(base+A,"")+entry(base.replace("http:","https:")+B,"")).replace(FOLDER,path));
+        List<Nextcloud.Item> files=n.list();assertEquals(1,files.size());assertEquals(A,files.get(0).name);
+        File zip=tmp.newFile();Files.write(zip.toPath(),new byte[]{1});reply(201,"");reply(201,"");n.upload(zip,B);
+        assertEquals(base+B,seen.get(3).header("Destination"));reply(200,"backup");n.download(A,zip);
+        assertEquals("backup",new String(Files.readAllBytes(zip.toPath()),UTF_8));
+    }
+    @Test public void httpDefaultPortMatchesOnlyPort80()throws Exception{
+        Nextcloud n=new Nextcloud(new CloudAccount("http://cloud.lan/nc%20server",USER,"test-only"),
+            new OkHttpClient.Builder().addInterceptor(c->replies.remove().request(c.request()).build()).build());
+        reply(207,xml(entry("http://cloud.lan:80"+FOLDER+A,"")+entry("http://cloud.lan:443"+FOLDER+B,"")));
+        List<Nextcloud.Item> files=n.list();assertEquals(1,files.size());assertEquals(A,files.get(0).name);
     }
     @Test public void connectChecksAndCreatesFolder()throws Exception{
         Nextcloud n=mock();assertTrue(seen.isEmpty());

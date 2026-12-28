@@ -88,8 +88,8 @@ final class CloudDialog {
         EditText server=field(form,tr("Nextcloud 站点地址","Nextcloud server"),"https://cloud.example.com",InputType.TYPE_TEXT_VARIATION_URI);
         EditText user=field(form,tr("账号 ID（不是显示名）","User ID (not display name)"),tr("用户名","Username"),InputType.TYPE_TEXT_VARIATION_NORMAL);
         EditText password=field(form,tr("应用专用密码","App password"),tr("粘贴应用密码","Paste app password"),InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        label(form,tr("在 Nextcloud「个人设置 → 安全」创建应用密码。请填写 HTTPS 站点地址，不是 WebDAV 文件地址。",
-                "Use the HTTPS site root, not the WebDAV URL. Create an app password in Nextcloud → Personal settings → Security."),false);
+        label(form,tr("在 Nextcloud「个人设置 → 安全」创建应用密码。请填写 HTTPS 或 HTTP 站点地址，不是 WebDAV 文件地址。",
+                "Use the HTTPS or HTTP site root, not the WebDAV URL. Create an app password in Nextcloud → Personal settings → Security."),false);
         label(form,tr("云端 /ViolinMate/ 保存普通 ZIP，服务器可读取。此设备保留最近 5 份自动备份，手动备份不会自动删除。同步可使用移动流量。",
                 "Backups are ZIP files readable by your server in /ViolinMate/. Keeps this installation’s last 5 automatic backups. Manual versions are not pruned. Mobile data may be used."),false);
         AlertDialog d=new AlertDialog.Builder(a,android.R.style.Theme_Material_Light_Dialog_Alert)
@@ -100,8 +100,19 @@ final class CloudDialog {
             final CloudAccount account;
             try{account=new CloudAccount(server.getText().toString().trim(),user.getText().toString().trim(),password.getText().toString().trim());}
             catch(IOException e){a.message(tr("请检查账号信息","Check account details"),e.getMessage());return;}
-            password.setText("");
-            run(tr("正在验证 Nextcloud…","Checking Nextcloud…"),()->{
+            if(account.server.startsWith("http://")){
+                new AlertDialog.Builder(a,android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setTitle(tr("使用未加密的 HTTP？","Use unencrypted HTTP?"))
+                    .setMessage(account.server+"\n\n"+tr("应用密码、谱图和备份将以明文传输，包括今后的自动同步。仅在可信网络中使用，建议优先使用 HTTPS。",
+                            "Your app password, photos and backups will travel unencrypted, including future automatic backups. Use only on trusted networks. HTTPS is recommended."))
+                    .setNegativeButton(tr("取消","Cancel"),null)
+                    .setPositiveButton(tr("使用 HTTP","Use HTTP"),(warning,i)->link(account,d,password)).show();
+            }else link(account,d,password);
+        });
+    }
+    private void link(CloudAccount account,AlertDialog d,EditText password){
+        password.setText("");
+        run(tr("正在验证 Nextcloud…","Checking Nextcloud…"),()->{
                 CloudSync.setup(app,account);
                 // The network-constrained persistent job is already scheduled as a fallback.
                 CloudSync.io.execute(()->{
@@ -109,7 +120,6 @@ final class CloudDialog {
                     catch(IOException|RuntimeException ignored){/* home() reflects retry state */}
                 });
                 return ()->{d.dismiss();home();};
-            });
         });
     }
     private void now(){
