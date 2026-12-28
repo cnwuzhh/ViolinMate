@@ -16,6 +16,8 @@ final class ScoreData {
 
     static final class Note {
         int pitch, ticks=QUARTER, bow, finger=-1, position, region, resume=69;
+        // Local-only scan anchors survive insertion, deletion, undo and session restore.
+        int photo=-1, source=-1;
         boolean slur;
         // Recomputed each time the pitch, meter or duration changes.
         int bar, step, accidental;
@@ -29,6 +31,7 @@ final class ScoreData {
             if(row.length>5) position=bound(row[5],0,7);
             if(row.length>6) region=bound(row[6],0,6);
             if(row.length>7) resume=bound(row[7],1,127);
+            if(row.length>9){photo=row[8];source=row[9];}
         }
         int[] row() { return new int[]{pitch,ticks,bow,finger,slur?1:0,position,region}; }
         boolean triplet() { return ticks==2||ticks==4||ticks==8||ticks==16||ticks==32; }
@@ -132,7 +135,9 @@ final class ScoreData {
             for(Note n:notes) {
                 JSONArray row=new JSONArray();
                 for(int value:n.row())row.put(value);
-                data.put(row.put(n.resume));
+                row.put(n.resume);
+                if(n.photo>=0)row.put(n.photo).put(n.source);
+                data.put(row);
             }
             for(Stroke stroke:ink) {
                 JSONArray item=new JSONArray().put(stroke.anchor);
@@ -160,7 +165,7 @@ final class ScoreData {
             JSONArray rows=doc.getJSONArray("notes"),strokes=doc.getJSONArray("ink");
             for(int i=0;i<rows.length();i++) {
                 JSONArray row=rows.getJSONArray(i);
-                int[] values=new int[Math.min(8,row.length())];
+                int[] values=new int[Math.min(10,row.length())];
                 if(values.length==0) throw new JSONException("Empty note");
                 for(int j=0;j<values.length;j++)values[j]=row.getInt(j);
                 result.notes.add(new Note(values));

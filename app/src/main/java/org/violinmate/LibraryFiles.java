@@ -30,6 +30,9 @@ final class LibraryFiles {
     }
     int count(){return db.getInt("photos:"+a.id,photo(a.id,0).isFile()?1:0);}
     private File photo(String key,int i){return new File(a.getFilesDir(),key+(i==0?"":"-"+i)+".jpg");}
+    File source(int i){return photo(a.id,i);}
+    int firstNote(int i){return db.getInt("pageStart:"+a.id+":"+i,i==0?0:-1);}
+    int noteCount(int i){return db.getInt("pageSize:"+a.id+":"+i,-1);}
     void show(int index,boolean visible){
         int n=count();page=Math.min(Math.max(0,index),n-1);
         a.original.setImageDrawable(null);
@@ -55,6 +58,7 @@ final class LibraryFiles {
         new AlertDialog.Builder(a).setTitle("原图 "+(page+1)+" / "+count()).setView(h)
                 .setNeutralButton("换页",(d,i)->pages()).setPositiveButton("返回",null).show();
     }
+    void importPhoto(){pick(IMAGE);}
     void choose(){
         a.stop();
         new AlertDialog.Builder(a).setTitle("乐谱文件").setItems(new String[]{"新建空谱","拍照识谱","导入照片（可多选）","追加教材页","原图对照 / 换页","导入 MusicXML / MXL","导出 MusicXML","导出 PDF（含批注）","重命名 / 考级级别"},(d,i)->{
@@ -161,7 +165,7 @@ final class LibraryFiles {
             for(Uri uri:uris){
                 Bitmap bitmap=Photo.read(a.getContentResolver(),uri);
                 try{
-                    int[] notes=Scan.recognize(bitmap);
+                    int[] notes=Scan.recognize(bitmap);pages.lengths.add(notes.length);
                     if(notes.length==0)pages.empty++;
                     if(pages.pitches.size()+notes.length>left)throw new IOException("单曲上限 4096 音，请分段导入");
                     for(int n:notes)pages.pitches.add(n);
@@ -181,7 +185,7 @@ final class LibraryFiles {
     }
     private static final class Pages {
         final List<File> files=new ArrayList<>();
-        final List<Integer> pitches=new ArrayList<>();
+        final List<Integer> pitches=new ArrayList<>(), lengths=new ArrayList<>();
         int empty;
         String report(){return files.size()+" 页 · "+pitches.size()+" 个候选音，默认四分音符，请核对节奏及变音。"+(empty==0?"":"\n有 "+empty+" 页未识别出音符，保留图片。");}
     }
@@ -192,12 +196,20 @@ final class LibraryFiles {
         for(int i=0;i<pages.files.size();i++){
             if(!pages.files.get(i).renameTo(photo(key,first+i))){a.message("保存失败","请检查可用存储空间后重试");return false;}
         }
-        db.edit().putInt("photos:"+key,first+pages.files.size()).apply();
+        SharedPreferences.Editor metadata=db.edit().putInt("photos:"+key,first+pages.files.size());
+        int offset=append?score.size():0;
+        for(int i=0;i<pages.files.size();i++){
+            int length=useNotes?pages.lengths.get(i):0;
+            metadata.putInt("pageStart:"+key+":"+(first+i),length>0?offset:-1);
+            metadata.putInt("pageSize:"+key+":"+(first+i),length);
+            offset+=length;
+        }
+        metadata.apply();
         if(append){
             a.resetSelection();
-            if(notes.length>0)score.append(notes);
-            show(first,true);
-        }else score.load(key,notes);
+            if(notes.length>0){int base=score.size();score.append(notes);score.anchorPhotos(base,first,pages.lengths);}
+            a.reviewPhoto(first);
+        }else{score.load(key,notes);if(notes.length>0)score.anchorPhotos(0,0,pages.lengths);}
         return true;
     }
     private void info(boolean fresh,Pages pages,MusicXml.Song song){
@@ -216,6 +228,7 @@ final class LibraryFiles {
             db.edit().putString("name:"+key,name.isEmpty()?"未命名":name).putInt("grade:"+key,pos==0?0:pos+2)
                     .putInt("serial",db.getInt("serial",0)+(fresh?1:0)).apply();
             if(fresh)a.open(key);else a.refresh();
+            if(pages!=null)a.reviewPhoto(0);
         }).show();
     }
 }

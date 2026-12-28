@@ -17,23 +17,45 @@ public final class Scan {
 
     /** Natural MIDI notes in reading order. Key signatures and accidentals are not interpreted. */
     public static int[] recognize(Bitmap bitmap) {
-        if (bitmap == null || bitmap.isRecycled()) return new int[0];
+        return pitches(locate(bitmap));
+    }
+
+    // Keep pitches and photo coordinates in exactly the same reading order. All
+    // geometry is in the original input bitmap's pixel space, even after scaling.
+    static final class Head {
+        final int pitch;
+        final float x, y, bottom, gap;
+        Head(int pitch, float x, float y, float bottom, float gap) {
+            this.pitch = pitch;
+            this.x = x;
+            this.y = y;
+            this.bottom = bottom;
+            this.gap = gap;
+        }
+    }
+
+    static List<Head> locate(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) return java.util.Collections.emptyList();
         Bitmap small = null;
         try {
             int w = bitmap.getWidth(), h = bitmap.getHeight();
             double scale = Math.min(1.0, (double) LIMIT / Math.max(w, h));
             w = (int) Math.round(w * scale);
             h = (int) Math.round(h * scale);
-            if (w < 32 || h < 20) return new int[0];
+            if (w < 32 || h < 20) return java.util.Collections.emptyList();
             // Never allocate a source-sized pixel array or take ownership of the input.
-            small = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
-            Canvas canvas = new Canvas(small);
-            canvas.drawColor(Color.WHITE);
-            canvas.drawBitmap(bitmap, null, new Rect(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG));
+            Bitmap source = bitmap;
+            if (scale != 1 || bitmap.getConfig() != Bitmap.Config.RGB_565) {
+                small = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                Canvas canvas = new Canvas(small);
+                canvas.drawColor(Color.WHITE);
+                canvas.drawBitmap(bitmap, null, new Rect(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG));
+                source = small;
+            }
             byte[] gray = new byte[w * h];
             int[] histogram = new int[256], row = new int[w];
             for (int y = 0; y < h; y++) {
-                small.getPixels(row, 0, w, 0, y, w, 1);
+                source.getPixels(row, 0, w, 0, y, w, 1);
                 for (int x = 0; x < w; x++) {
                     int c = row[x];
                     int value = (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) >> 8;
@@ -41,9 +63,10 @@ public final class Scan {
                     gray[y * w + x] = (byte) value;
                 }
             }
-            return read(gray, w, h, threshold(histogram, gray.length));
+            return detect(gray, w, h, threshold(histogram, gray.length),
+                    (float) bitmap.getWidth() / w, (float) bitmap.getHeight() / h);
         } catch (RuntimeException | OutOfMemoryError failure) {
-            return new int[0];
+            return java.util.Collections.emptyList();
         } finally {
             if (small != null) small.recycle();
         }
@@ -70,6 +93,16 @@ public final class Scan {
     }
 
     private static int[] read(byte[] pixels, int w, int h, int cutoff) {
+        return pitches(detect(pixels, w, h, cutoff, 1, 1));
+    }
+
+    private static int[] pitches(List<Head> heads) {
+        int[] notes = new int[heads.size()];
+        for (int i = 0; i < notes.length; i++) notes[i] = heads.get(i).pitch;
+        return notes;
+    }
+
+    private static List<Head> detect(byte[] pixels, int w, int h, int cutoff, float sx, float sy) {
         int[] projection = new int[h];
         int peak = 0;
         for (int y = 0; y < h; y++) {
@@ -86,7 +119,7 @@ public final class Scan {
             while (y < h && projection[y] >= bar) y++;
             lines.add((first + y - 1) / 2.0);
         }
-        List<Integer> result = new ArrayList<>();
+        List<Head> result = new ArrayList<>();
         for (int i = 0; i + 4 < lines.size(); i++) {
             double top = lines.get(i), bottom = lines.get(i + 4), gap = (bottom - top) / 4;
             if (gap < 4 || gap > w / 6.0) continue;
@@ -100,16 +133,15 @@ public final class Scan {
             int end = Math.min(h, (int) Math.ceil(bottom + 3 * gap));
             if (i > 0) start = Math.max(start, (int) ((top + lines.get(i - 1)) / 2));
             if (i + 5 < lines.size()) end = Math.min(end, (int) ((bottom + lines.get(i + 5)) / 2));
-            heads(pixels, w, cutoff, projection, bar, start, end, bottom, gap, result);
+            heads(pixels, w, cutoff, projection, bar, start, end, bottom, gap, result, sx, sy);
             i += 4;
         }
-        int[] notes = new int[result.size()];
-        for (int i = 0; i < notes.length; i++) notes[i] = result.get(i);
-        return notes;
+        return result;
     }
 
     private static void heads(byte[] pixels, int w, int cutoff, int[] projection, int bar,
-                              int start, int end, double bottom, double gap, List<Integer> notes) {
+                              int start, int end, double bottom, double gap, List<Head> notes,
+                              float sx, float sy) {
         int[] weight = new int[w], low = new int[w], high = new int[w];
         Arrays.fill(low, end);
         // Keep head-sized horizontal runs, dropping staff lines, ledger lines and thin stems.
@@ -142,7 +174,9 @@ public final class Scan {
                     || area < 0.28 * gap * gap || width < height * 0.65) continue;
             // Bottom line = E4 (two diatonic steps above middle C).
             int degree = 2 + (int) Math.round((2 * bottom - first - last) / gap);
-            notes.add(60 + 12 * Math.floorDiv(degree, 7) + NATURALS[Math.floorMod(degree, 7)]);
+            int pitch = 60 + 12 * Math.floorDiv(degree, 7) + NATURALS[Math.floorMod(degree, 7)];
+            notes.add(new Head(pitch, (left + x) * .5f * sx, (first + last + 1) * .5f * sy,
+                    (float) bottom * sy, (float) gap * sy));
         }
     }
 }

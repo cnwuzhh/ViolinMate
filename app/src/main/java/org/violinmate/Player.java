@@ -37,6 +37,14 @@ public class Player {
         start(music, metroOnly ? null : view, prepare, onCompleted);
     }
 
+    /** Preview without moving the cursor or using the selected note's full duration. */
+    void preview(ScoreView view,int midi,boolean violin,int reference) {
+        int[][] notes={{midi,12}};
+        Playback music=new Playback(bank,notes,128,4,4,violin,false,false,0,0,0,1,0,reference);
+        AssetManager assets=view.getContext().getAssets();
+        start(music,null,()->bank.prepare(assets::open,notes,0,0,violin),null);
+    }
+
     public void tone(ScoreView view, int midi, int reference) {
         start(Playback.referenceTone(midi, reference), null, null, null);
     }

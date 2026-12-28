@@ -40,14 +40,20 @@ public class DragTest {
         touch(MotionEvent.ACTION_MOVE,x,y+offset);touch(finish,x,y+offset);
     }
     @Test public void fullScreenAndLayers() throws Exception {
-        assertEquals(768,score.getHeight());assertEquals(1024,score.getWidth());
-        View dock=(View)field(activity,"dock");assertEquals(View.GONE,dock.getVisibility());
-        touch(0,12,20);touch(1,12,20);layout();
-        assertEquals(View.VISIBLE,dock.getVisibility());assertEquals(768,score.getHeight());
-        assertEquals(View.GONE,((View)field(activity,"strip")).getVisibility());
-        touch(0,12,120);touch(1,12,120);layout();assertEquals(View.GONE,dock.getVisibility());
+        assertFalse(activity.full);assertTrue(score.getHeight()<768);assertEquals(1024,score.getWidth());
+        activity.fullscreen(true);layout();assertEquals(768,score.getHeight());
+        touch(0,12,20);touch(1,12,20);layout();assertFalse(activity.full);assertTrue(score.getHeight()<768);
+        activity.navigate(Studio.EDIT);layout();assertTrue(score.getWidth()<1024);
+        activity.fold();layout();assertEquals(1024,score.getWidth());
+    }
+    @Test public void practiceOnlyAllowsExplicitEditing() throws Exception {
+        drag(-20,MotionEvent.ACTION_UP);assertEquals(62,score.target());
+        activity.quickEdit();layout();drag(-20,MotionEvent.ACTION_UP);assertEquals(66,score.target());
+        score.blankTap.run();assertFalse(activity.quick);layout();drag(20,MotionEvent.ACTION_UP);assertEquals(66,score.target());
+        activity.open("study03");assertEquals(66,score.target());
     }
     @Test public void keyAwarePitchAndSingleUndo() throws Exception {
+        activity.navigate(Studio.EDIT);layout();
         int[] initial=score.fullNotes()[0];assertEquals(62,initial[0]);
         int generation=score.generation();drag(-20,MotionEvent.ACTION_UP);
         assertEquals(66,score.target()); // D to F sharp, given two sharps in the key
@@ -55,7 +61,7 @@ public class DragTest {
         assertArrayEquals(Arrays.copyOfRange(initial,1,7),Arrays.copyOfRange(score.fullNotes()[0],1,7));
         score.edit("undo");assertArrayEquals(initial,score.fullNotes()[0]);layout();
         drag(20,MotionEvent.ACTION_UP);assertEquals(59,score.target());
-        activity.open("study03");assertEquals(59,score.target());
+        activity.finishEdit(true,Studio.PRACTICE);activity.open("study03");assertEquals(59,score.target());
     }
     @Test public void cancellationAndLocks(){
         int revision=score.generation();drag(-20,MotionEvent.ACTION_CANCEL);assertEquals(62,score.target());

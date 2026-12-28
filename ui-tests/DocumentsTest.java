@@ -36,9 +36,11 @@ public class DocumentsTest {
         Uri page=sample("Etude.png");ClipData clip=ClipData.newRawUri("one",page);clip.addItem(new ClipData.Item(page));
         Intent intent=new Intent();intent.setClipData(clip);files.result(102,intent);accept();
         assertEquals(2,files.count());assertEquals(32,v.size());assertEquals(64,v.target());
-        String key=a.id;v.edit("upbow");
+        assertEquals(Studio.PROOF,a.screen);assertEquals(0,files.firstNote(0));assertEquals(16,files.firstNote(1));
+        String key=a.id;v.edit("upbow");a.finishEdit(true,Studio.PRACTICE);
         files.result(107,new Intent().setData(page));accept();
         assertEquals(3,files.count());assertEquals(48,v.size());assertEquals(-1,v.fullNotes()[0][2]);
+        assertEquals(32,files.firstNote(2));assertEquals(Studio.PROOF,a.screen);a.finishEdit(true,Studio.PRACTICE);
         files.result(103,new Intent().setData(sample("Study.musicxml")));accept();
         assertEquals(22,v.size());assertEquals(2,v.fifths());assertEquals(0,files.count());
         a.open(key);assertEquals(48,v.size());assertEquals(3,files.count());

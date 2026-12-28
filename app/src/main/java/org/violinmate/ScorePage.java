@@ -23,6 +23,9 @@ final class ScorePage {
     private float[] widths={44};
     private int count=1;
     ScorePage(){p.setTextAlign(Paint.Align.CENTER);}
+    // Preserve absolute note indices, including ink anchors and playback callbacks.
+    private int focusFirst=-1,focusLast=-1;
+    void focus(int first,int last){focusFirst=first;focusLast=last;}
     void layout(ScoreData score,float width) {
         data=score;
         left=74+Math.abs(data.fifths)*10;
@@ -30,9 +33,11 @@ final class ScorePage {
         // Keep complete measures together where possible. For oversized bars, break only
         // when the whole bar cannot fit on a row, and never leave a one-note tail by design.
         int capacity=Math.max(1,(int)((right-left)/44));
-        int n=data.notes.size();
-        starts=new int[n+1];lineOf=new int[n];widths=new float[n];count=0;
-        for(int first=0;first<n;){
+        int size=data.notes.size();
+        boolean zoom=focusFirst>=0 && focusFirst<size && focusLast>=focusFirst;
+        int n=zoom?Math.min(size,focusLast+1):size;
+        starts=new int[size+1];lineOf=new int[size];widths=new float[size];count=0;
+        for(int first=zoom?focusFirst:0;first<n;){
             int remaining=n-first;
             int required=(remaining+capacity-1)/capacity;
             int last=Math.min(n,first+capacity);
@@ -51,7 +56,7 @@ final class ScorePage {
                     data.notes.get(last-1).bar==data.notes.get(last).bar &&
                     (last+1==n || data.notes.get(last+1).bar!=data.notes.get(last).bar))last--;
             starts[count]=first;
-            widths[count]=Math.min(92,(right-left)/(last-first));
+            widths[count]=Math.min(zoom?Float.MAX_VALUE:112,(right-left)/(last-first));
             java.util.Arrays.fill(lineOf,first,last,count);
             first=last;count++;
         }
@@ -115,8 +120,8 @@ final class ScorePage {
             float cell=widths[r];
             if(a>=0 && a<limit && b>=start) {
                 float l=x(Math.max(a,start))-cell/2, h=x(Math.min(b,limit-1))+cell/2;
-                pen(0xffffedc9,0);c.drawRoundRect(l,base+2,h,base+row-2,8,8,p);
-                pen(GOLD,2);c.drawLine(l,base+row-4,h,base+row-4,p);
+                pen(0xffecf7f3,0);c.drawRoundRect(l,base+2,h,base+row-2,8,8,p);
+                pen(TEAL,2);c.drawLine(l,base+row-4,h,base+row-4,p);
             }
             if(cursor>=start && cursor<limit) {
                 float l=x(cursor)-cell/2;
@@ -137,7 +142,7 @@ final class ScorePage {
                     if(i>start){pen(INK,1.1f);c.drawLine(line,y,line,y+40,p);}
                     label(c,String.valueOf(n.bar+1),i==start?20:line,y-11,0xff607981,10);
                 }
-                if(i==a || i==b)label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
+                if(focusFirst<0 && (i==a || i==b))label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
                 drawNote(c,i==cursor&&preview!=null?preview:n,x,y,base,i==cursor);
             }
             // Draw one continuous arc for each run, carrying it across line/page breaks.
@@ -159,7 +164,7 @@ final class ScorePage {
     }
     private void drawStroke(Canvas c,Stroke s,int first,int end) {
         int r=line(s.anchor);
-        if(r<first || r>=end || s.xy.isEmpty())return;
+        if(s.anchor<starts[0] || s.anchor>=starts[count] || r<first || r>=end || s.xy.isEmpty())return;
         float x=x(s.anchor),y=staff(r);
         pen(0xffb63a46,2.1f);
         if(s.xy.size()==2) {pen(0xffb63a46,0);c.drawCircle(x+s.xy.get(0),y+s.xy.get(1),1.5f,p);return;}

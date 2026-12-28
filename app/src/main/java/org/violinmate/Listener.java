@@ -20,8 +20,18 @@ public final class Listener {
 
     public Listener() {}
 
+    public interface FrameCallback {
+        void onFrame(double hz, double level);
+    }
+
     /** Replaces any previous session. Reports Hz, 0 for silence/unvoiced, -1 on failure. */
-    public synchronized void start(DoubleConsumer onHz) {
+    public void start(DoubleConsumer onHz) {
+        Objects.requireNonNull(onHz);
+        startWithLevel((hz, level) -> onHz.accept(hz));
+    }
+
+    /** Same pitch contract; reports normalized RMS of the same input frame, including unvoiced sound. */
+    public synchronized void startWithLevel(FrameCallback onHz) {
         Objects.requireNonNull(onHz);
         long id = ++generation;
         new Thread(() -> {
@@ -31,7 +41,7 @@ public final class Listener {
                 try {
                     record(id, onHz);
                 } catch (RuntimeException failure) {
-                    post(id, onHz, -1);
+                    post(id, onHz, -1, 0);
                 }
             }
         }, "ViolinMate-mic").start();
@@ -42,13 +52,13 @@ public final class Listener {
         ++generation;
     }
 
-    private void post(long id, DoubleConsumer callback, double hz) {
+    private void post(long id, FrameCallback callback, double hz, double level) {
         main.post(() -> {
-            if (generation == id) callback.accept(hz);
+            if (generation == id) callback.onFrame(hz, level);
         });
     }
 
-    private void record(long id, DoubleConsumer callback) {
+    private void record(long id, FrameCallback callback) {
         int channel = AudioFormat.CHANNEL_IN_MONO;
         int format = AudioFormat.ENCODING_PCM_16BIT;
         int minBytes = AudioRecord.getMinBufferSize(RATE, channel, format);
@@ -68,7 +78,9 @@ public final class Listener {
                 if (count <= 0) throw new IllegalStateException("Microphone read failed");
                 filled += count;
                 if (filled != frame.length) continue;
-                post(id, callback, pitch(frame, difference));
+                double energy = 0;
+                for (int i = 0; i < HOP; i++) energy += frame[i] * (double) frame[i];
+                post(id, callback, pitch(frame, difference), Math.sqrt(energy / HOP) / 32768.0);
                 System.arraycopy(frame, HOP, frame, 0, MAX_LAG);
                 filled = MAX_LAG;
             }

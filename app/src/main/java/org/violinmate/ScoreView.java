@@ -8,6 +8,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
@@ -16,7 +18,16 @@ import org.violinmate.ScoreData.Stroke;
 
 /** Single-voice treble score. All APIs, including PDF export, use the UI thread. */
 public class ScoreView extends View {
-    private final SharedPreferences prefs;
+    private final SharedPreferences prefs,drafts;
+    private Change original;
+    private boolean modified;
+    private final ArrayDeque<Change> future=new ArrayDeque<>();
+    private int focusFirst=-1,focusLast=-1;
+    public Runnable longNote;
+    private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
+    private int holdIndex=-1;
+    private boolean held;
+
     private final ArrayDeque<Change> history=new ArrayDeque<>();
     private final float density;
     private final int slop;
@@ -39,14 +50,88 @@ public class ScoreView extends View {
         if(!preserveViewport)oldOrigin=canvasTop;
         preserveViewport=true;requestLayout();
     }
-    void allowPitch(boolean enabled){pitchEnabled=enabled;if(!enabled)cancelPitch();}
+    public void allowPitch(boolean enabled){pitchEnabled=enabled;if(!enabled)cancelPitch();}
     private float scale,downX,downY;
     private boolean dragging,follow=true,write,twoFinger;
     private Stroke pen;
 
     private final class Change {
-        final int index=cursor,start=a,end=b;
-        final String data=score.encode();
+        final int index,start,end;
+        final String data;
+        Change(){ index=cursor;start=a;end=b;data=score.encode(); }
+        Change(JSONObject o) throws JSONException {
+            index=o.getInt("index");start=o.getInt("a");end=o.getInt("b");data=o.getString("score");
+        }
+        JSONObject json() throws JSONException {
+            return new JSONObject().put("index",index).put("a",start).put("b",end).put("score",data);
+        }
+        void apply() throws JSONException {
+            score=ScoreData.decode(data);cursor=score.clamp(index);
+            range(start,end);
+        }
+    }
+    public boolean inSession(){return original!=null;}
+    public boolean dirty(){return modified;}
+    public boolean canUndo(){return !history.isEmpty();}
+    public boolean canRedo(){return !future.isEmpty();}
+
+    // Never store draft keys in the library's score namespace. Only resume against
+    // the same base, so a replacement/import cannot silently inherit stale edits.
+    private JSONObject draft(String base){
+        if(key==null)return null;
+        String raw=drafts.getString(key,null);
+        if(raw!=null)try {
+            JSONObject d=new JSONObject(raw);
+            if(base.equals(d.getJSONObject("base").getString("score")))return d;
+        } catch(JSONException ignored) { }
+        return null;
+    }
+    public boolean hasDraft(){return inSession()?modified:draft(score.encode())!=null;}
+    public void beginSession(){
+        if(inSession())return;
+        history.clear();future.clear();original=new Change();modified=false;
+        JSONObject d=draft(original.data);
+        if(d==null)return;
+        try {
+            Change base=new Change(d.getJSONObject("base")),current=new Change(d.getJSONObject("current"));
+            restoreStack(history,d.getJSONArray("undo"));restoreStack(future,d.getJSONArray("redo"));
+            current.apply();original=base;modified=!current.data.equals(base.data);
+            if(modified&&history.isEmpty())history.add(base);
+            changed(false);
+        } catch(JSONException ignored){history.clear();future.clear();}
+    }
+    private void restoreStack(ArrayDeque<Change> stack,JSONArray list)throws JSONException{
+        for(int i=0;i<list.length();i++)stack.addFirst(new Change(list.getJSONObject(i)));
+    }
+    // Limit additional rotation history for long scores/ink. Current and original
+    // are always kept; even a large recovered draft can be reverted in one step.
+    private JSONArray stackJson(ArrayDeque<Change> stack)throws JSONException{
+        int remaining=65536;
+        JSONArray result=new JSONArray();
+        java.util.Iterator<Change> it=stack.descendingIterator();
+        while(it.hasNext()){
+            Change c=it.next();remaining-=c.data.length();if(remaining<0)break;
+            result.put(c.json());
+        }
+        return result;
+    }
+    private void storeDraft(){
+        Change now=new Change();modified=!original.data.equals(now.data);
+        if(key==null)return;
+        try {
+            JSONObject d=new JSONObject().put("base",original.json()).put("current",now.json())
+                    .put("undo",stackJson(history)).put("redo",stackJson(future));
+            drafts.edit().putString(key,d.toString()).apply();
+        } catch(JSONException impossible){throw new IllegalStateException(impossible);}
+    }
+    public void endSession(boolean save){
+        if(!inSession())return;
+        pen=null;cancelPitch();
+        if(!save)try { original.apply(); } catch(JSONException impossible){throw new IllegalStateException(impossible);}
+        if(save&&modified&&key!=null)prefs.edit().putString(key,score.encode()).apply();
+        if(key!=null)drafts.edit().remove(key).apply();
+        original=null;modified=false;history.clear();future.clear();
+        if(!save)changed(false);
     }
 
     public ScoreView(Context context) {
@@ -54,14 +139,15 @@ public class ScoreView extends View {
         density=scale=getResources().getDisplayMetrics().density;
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
         prefs=context.getSharedPreferences("violin_score_v1",Context.MODE_PRIVATE);
+        drafts=context.getSharedPreferences("violin_score_drafts_v1",Context.MODE_PRIVATE);
         score.prepare();
         setBackgroundColor(0xfffffdf7);
         setClickable(true);
         describe();
     }
     public void load(String id,int[] midi) {
-        key=id;
-        history.clear();
+        key=id;original=null;modified=false;focus(-1,-1);
+        history.clear();future.clear();
         a=b=-1;
         cursor=0;
         String saved=id==null?null:prefs.getString(id,null);
@@ -88,7 +174,21 @@ public class ScoreView extends View {
         for(int pitch:midi)score.notes.add(new Note(pitch));
         commit(before);
     }
+    void anchorPhotos(int start,int page,java.util.List<Integer> lengths){
+        for(int count:lengths){
+            for(int j=0;j<count && start<size();j++){
+                Note n=score.notes.get(start++);n.photo=page;n.source=j;
+            }
+            page++;
+        }
+        changed(true);
+    }
+    int photoAt(int i){return score.notes.get(score.clamp(i)).photo;}
+    int sourceAt(int i){return score.notes.get(score.clamp(i)).source;}
+    int firstOnPage(int page){for(int i=0;i<size();i++)if(photoAt(i)==page)return i;return -1;}
     private void commit(Change before) {
+        if(before.data.equals(score.encode())){changed(false);return;}
+        future.clear();
         if(history.size()==40)history.removeFirst();
         history.addLast(before);
         changed(true);
@@ -97,7 +197,8 @@ public class ScoreView extends View {
         pen=null;cancelPitch();
         generation++;
         score.prepare();
-        if(persist && key!=null)prefs.edit().putString(key,score.encode()).apply();
+        if(persist && inSession())storeDraft();
+        else if(persist && key!=null)prefs.edit().putString(key,score.encode()).apply();
         follow=true;
         describe(); requestLayout(); invalidate();
     }
@@ -111,6 +212,45 @@ public class ScoreView extends View {
     int firstSound(int index,int last) {
         while(index<=last && index<size() && score.notes.get(index).pitch==0)index++;
         return index;
+    }
+    public int barNumber(int i){return score.notes.get(score.clamp(i)).bar;}
+    public void selectBar(int zeroBasedBar){
+        for(int i=0;i<size();i++)if(barNumber(i)==zeroBasedBar){select(i);return;}
+    }
+    public void focus(int first,int last){
+        focusFirst=first;focusLast=last;
+        page.focus(first,last);follow=true;requestLayout();invalidate();
+    }
+    public int[] selected(){return score.notes.get(cursor).row();}
+    public void setValue(String key,int value){
+        if(key==null)return;
+        Note n=score.notes.get(cursor);
+        if(n.pitch==0&&!"ticks".equals(key)&&!"pitch".equals(key))return;
+        Change before=new Change();
+        switch(key){
+            case "pitch":
+                if(value<0||value>127||n.pitch==value)return;
+                if(value==0){edit("rest");return;}
+                n.pitch=value;break;
+            case "finger":n.finger=ScoreData.bound(value,-1,4);break;
+            case "bow":n.bow=ScoreData.bound(value,-1,1);break;
+            case "position":n.position=ScoreData.bound(value,0,ScoreData.POSITIONS.length-1);break;
+            case "region":n.region=ScoreData.bound(value,0,ScoreData.REGIONS.length-1);break;
+            case "ticks":if(value<=0||value>48)return;n.ticks=value;break;
+            default:return;
+        }
+        commit(before);
+    }
+    /** Inclusive note indices, not bar numbers. Down-bow = 1, up-bow = -1. */
+    public void autoBow(int start,int end,int dir){
+        if(start<0||end<start||end>=size())return;
+        Change before=new Change();
+        for(int i=start;i<=end;i++){
+            Note n=score.notes.get(i);
+            if(n.pitch==0||(i>0&&score.notes.get(i-1).slur))n.bow=0;
+            else {n.bow=Integer.signum(dir);dir=-dir;}
+        }
+        commit(before);
     }
     public int barStart(int index) {
         int i=score.clamp(index),bar=score.notes.get(i).bar;
@@ -169,11 +309,12 @@ public class ScoreView extends View {
     }
     public void edit(String action) {
         if(action==null)return;
-        if("undo".equals(action)) {
-            Change c=history.pollLast();
+        if("undo".equals(action)||"redo".equals(action)) {
+            boolean undo="undo".equals(action);
+            Change c=(undo?history:future).pollLast();
             if(c!=null)try {
-                score=ScoreData.decode(c.data);
-                cursor=c.index; a=c.start; b=c.end; changed(true);
+                Change now=new Change();c.apply();
+                (undo?future:history).addLast(now);changed(true);
             } catch(JSONException e) { throw new IllegalStateException(e); }
             return;
         }
@@ -204,7 +345,7 @@ public class ScoreView extends View {
                 break;
             case "insert":
                 Note next=new Note(n.pitch); next.ticks=n.ticks;
-                next.slur=n.slur;
+                next.slur=n.slur;next.photo=n.photo;next.source=n.source;
                 score.notes.add(++cursor,next);
                 for(Stroke s:score.ink)if(s.anchor>=cursor)s.anchor++;
                 if(a>=cursor)a++;
@@ -249,14 +390,18 @@ public class ScoreView extends View {
         float inner=Math.max(1,width-getPaddingLeft()-getPaddingRight());
         float height=MeasureSpec.getMode(hs)==MeasureSpec.UNSPECIFIED?0:
                 Math.max(0,MeasureSpec.getSize(hs)-getPaddingTop()-getPaddingBottom());
-        // Maximize the staff without adding a screenful of scrolling to a short piece.
-        float base=Math.min(inner/200f,density*Math.min(1.55f,Math.max(1.03f,inner/density/590f)));
+        // A staff has four 10-unit spaces. On tablets cap its height at 50 dp
+        // and let ScorePage use the extra width for notes instead of magnifying them.
+        // Use the window class, not the height left after opening a control panel.
+        boolean tablet=getResources().getConfiguration().smallestScreenWidthDp>=600;
+        float ceiling=density*(tablet?1.25f:2.4f);
+        float base=Math.min(ceiling,Math.min(inner/200f,density*Math.min(1.55f,Math.max(1.03f,inner/density/590f))));
         scale=base;
         page.layout(score,inner/scale);
         if(height>0){
             if(page.row*scale>height)scale=Math.min(scale,height/page.row);
             float min=Math.min(scale,1.03f*density);
-            float max=Math.min(inner/200f,Math.max(scale,Math.min(2.4f*density,inner/330f)));
+            float max=Math.min(inner/200f,Math.max(scale,Math.min(ceiling,inner/330f)));
             for(float value=max;value>=min-.001f;value-=.04f*density){
                 page.layout(score,inner/value);
                 if(page.row*page.rows()*value<=height){scale=value;break;}
@@ -279,6 +424,7 @@ public class ScoreView extends View {
     }
     private void reveal() {
         follow=false;
+        if(focusFirst>=0&&(cursor<focusFirst||cursor>focusLast))return;
         int y=getPaddingTop()+canvasTop+Math.round((page.line(cursor))*page.row*scale);
         int scroll=Math.max(0,Math.min(getScrollY(),contentHeight()-getHeight()));
         float row=page.row*scale;
@@ -292,8 +438,23 @@ public class ScoreView extends View {
     private void point(float x,float y) {
         pen.add(x(x)-page.x(pen.anchor),y(y)-page.staff(page.line(pen.anchor)));
     }
+    public float noteX(){return getPaddingLeft()+page.x(cursor)*scale-getScrollX();}
+    public float noteY(){
+        int step=page.preview!=null?page.preview.step:score.notes.get(cursor).step;
+        return getPaddingTop()+canvasTop+(page.staff(page.line(cursor))+(8-step)*5)*scale-getScrollY();
+    }
+    private final Runnable longPress=new Runnable(){
+        @Override public void run(){
+            int index=holdIndex;holdIndex=-1;
+            if(index<0||index>=size()||dragging||write||twoFinger||longNote==null||getScrollY()!=startScroll)return;
+            held=true;select(index);longNote.run();
+            if(pitchEnabled&&!write&&cursor==index&&target()>0)candidate=index;
+        }
+    };
+    private void cancelHold(){timer.removeCallbacks(longPress);holdIndex=-1;}
+    @Override protected void onDetachedFromWindow(){pen=null;cancelPitch();super.onDetachedFromWindow();}
     private void cancelPitch(){
-        candidate=-1;page.preview=null;invalidate();
+        cancelHold();candidate=-1;page.preview=null;invalidate();
     }
     private void previewPitch(float currentY){
         Note source=score.notes.get(candidate);
@@ -323,18 +484,23 @@ public class ScoreView extends View {
         c.drawText(TunerView.name(page.preview.pitch),center,top+23*density,bubble);
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if(!isEnabled())return true;
         float px=x(e.getX()),py=y(e.getY());
         switch(e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                cancelPitch();downX=e.getX();downY=e.getY();startScroll=getScrollY();dragging=twoFinger=false;
+                cancelPitch();downX=e.getX();downY=e.getY();startScroll=getScrollY();held=dragging=twoFinger=false;
                 if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
                 int hit=page.hit(px,py);
                 if(write){pen=new Stroke(hit);point(downX,downY);invalidate();}
-                else if(pitchEnabled && score.notes.get(hit).pitch>0 && page.onHead(hit,px,py,Math.max(10,18*density/scale)))candidate=hit;
+                else if(score.notes.get(hit).pitch>0 && page.onHead(hit,px,py,Math.max(10,18*density/scale))){
+                    if(pitchEnabled)candidate=hit;
+                    if(longNote!=null){holdIndex=hit;timer.postDelayed(longPress,ViewConfiguration.getLongPressTimeout());}
+                }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
                 cancelPitch();pen=null;twoFinger=dragging=true;startScroll=getScrollY();downY=e.getY();return true;
             case MotionEvent.ACTION_MOVE:
+                if(e.getPointerCount()>1)cancelHold();
                 if(pen!=null) {
                     for(int i=0;i<e.getHistorySize();i++)point(e.getHistoricalX(i),e.getHistoricalY(i));
                     point(e.getX(),e.getY());invalidate();return true;
@@ -342,7 +508,7 @@ public class ScoreView extends View {
                 if(twoFinger && e.getPointerCount()<2)return true;
                 float dx=Math.abs(e.getX()-downX),dy=Math.abs(e.getY()-downY);
                 if(!dragging && Math.max(dx,dy)>slop){
-                    dragging=true;
+                    cancelHold();dragging=true;
                     if(candidate>=0&&dy>dx){cursor=candidate;describe();}
                     else candidate=-1;
                 }
@@ -350,6 +516,7 @@ public class ScoreView extends View {
                 else if(dragging)scrollTo(0,Math.max(0,Math.min(contentHeight()-getHeight(),startScroll+Math.round(downY-e.getY()))));
                 return true;
             case MotionEvent.ACTION_UP:
+                cancelHold();
                 if(pen!=null) {
                     point(e.getX(),e.getY());Change before=new Change();cursor=pen.anchor;
                     score.ink.add(pen);commit(before);follow=false;
@@ -359,7 +526,7 @@ public class ScoreView extends View {
                         Change before=new Change();score.notes.get(cursor).pitch=pitch;commit(before);
                         if(afterPitch!=null)afterPitch.run();
                     }
-                }else if(!dragging && !write){
+                }else if(!held && !dragging && !write){
                     int index=page.hit(px,py);cancelPitch();
                     if(page.onHead(index,px,py,Math.max(20,22*density/scale))){select(index);performClick();}
                     else if(blankTap!=null)blankTap.run();
