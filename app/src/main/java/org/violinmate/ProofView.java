@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -33,7 +35,7 @@ public final class ProofView extends View {
     private Bitmap image;
     private List<Scan.Head> heads = Collections.emptyList();
     private int index = -1, first = -1, last = -1;
-    private String status = "暂无原图";
+    private String status = tr("暂无原图", "No source image");
     private float scale = 1, dx, dy;
     private float lastX, lastY;
     private boolean manual, moving;
@@ -41,7 +43,7 @@ public final class ProofView extends View {
     public ProofView(Context context) {
         super(context);
         setBackgroundColor(0xfff4f2ed);
-        setContentDescription("乐谱原图，双指缩放，单指拖动");
+        setContentDescription(tr("乐谱原图，双指缩放，单指拖动", "Source image. Pinch to zoom, drag to pan."));
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector gesture) {
@@ -67,7 +69,7 @@ public final class ProofView extends View {
         release();
         if (photo == null) return;
         file = photo;
-        status = "正在读取原图…";
+        status = tr("正在读取原图…", "Loading source image…");
         long request = generation;
         READER.execute(() -> {
             if (request != generation) return;
@@ -84,7 +86,7 @@ public final class ProofView extends View {
                 heads = found;
                 if (decoded == null) {
                     file = null; // permit retry of this path
-                    status = "原图不可用";
+                    status = tr("原图不可用", "Source image unavailable");
                 }
                 resetZoom();
             });
@@ -266,7 +268,7 @@ public final class ProofView extends View {
         file = null;
         index = first = last = -1;
         manual = moving = false;
-        status = "暂无原图";
+        status = tr("暂无原图", "No source image");
         invalidate();
     }
 }

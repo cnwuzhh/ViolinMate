@@ -1,4 +1,4 @@
-# 琴伴 ViolinMate · Android 0.4.0
+# 琴伴 ViolinMate · Android 0.5.0
 
 面向使用纸质教材的小提琴学生。Android 8.0+，本机运行；无需账号或自建后端，练琴和识谱可离线使用。当前是单声部练习工具，不是专业排谱或考级评分软件。
 
@@ -6,9 +6,19 @@
 
 [下载最新 APK](https://github.com/cnwuzhh/ViolinMate/releases/latest/download/ViolinMate.apk) · [版本记录](https://github.com/cnwuzhh/ViolinMate/releases)
 
-在「更多」中点「检查更新」；0.3.1 需要先点空白处，0.1.1–0.3.0 使用顶部工具栏。仅此操作会联网请求 GitHub 最新正式版信息，不上传照片、乐谱或录音。发现新版后由用户选择在浏览器下载并确认安装，无后台安装。0.1.0 用户需手动下载一次。若系统提示签名冲突，请勿直接卸载，避免丢失本地曲库。
+在「更多」中点「检查更新」；0.3.1 需要先点空白处，0.1.1–0.3.0 使用顶部工具栏。仅在主动检查更新时请求 GitHub。未连接 Nextcloud 时资料只存本机。开启同步后会向你指定的服务器上传曲库与原图，不包含麦克风录音。发现新版后由用户选择在浏览器下载并确认安装，无后台安装。0.1.0 用户需手动下载一次。若系统提示签名冲突，请勿直接卸载，避免丢失本地曲库。
 
-## v0.4.0 快速试用
+## 语言与 Nextcloud / Language & backup
+
+- **更多 → 语言 / Language**：默认跟随系统（中文或英文），也可指定简体中文、English。自建曲名、导出文件名和乐谱内容不翻译。
+- **更多或曲库 → Nextcloud 同步**：默认仅本地，不会读取手机上其他 App 的账号。填写最终 HTTPS 站点根地址（如 `https://example.org/nextcloud`，不是文件分享或 WebDAV 地址）、用户 ID 和在 Nextcloud 网页「个人设置 → 安全」创建的应用密码。账号在本机由 Android Keystore 加密保护；不接受 HTTP、证书错误或重定向。
+- 连接后立即尝试备份。以后随更改由 Android 在有网络时自动运行，系统省电或后台限制可能延迟；可用「立即备份」手动触发。断开账号保留本机与云端资料。自动备份可使用移动数据，**每次上传整个曲库**。
+- 云端 `/ViolinMate/` 是普通 ZIP 快照，不是端到端加密；使用可信服务器。每次安装独立保留最近 5 份成功的自动快照，手动备份和其他设备的快照不自动清理。备份包括曲库内的电子谱、弓指法、笔迹、草稿、教材照片、页码和练习偏好；不备份录音、密码、导入前的外部文件或设备语言。
+- **从 Nextcloud 恢复**：选版本，看日期、曲谱和图片数量，再合并。内容相同的跳过，冲突保留副本；本机设置优先。这是本机自动上传、按需拉取的版本备份，不是多设备实时双向编辑。只导入可信备份，确保设备有足够空间。单张图上限 16 MiB、原图共 512 MiB、谱与草稿等索引 12 MiB，最多 4096 首、8192 页。超限将报错，不做部分备份。
+
+**English**: More → Language switches between System, Chinese and English. More or Library → Nextcloud sync connects to your HTTPS site with a user ID and app password. Your library stays local. Automatic snapshots use `/ViolinMate/` on your server; to transfer scores, choose **Restore from Nextcloud** and confirm the merge. Archives are readable by the server. This is not real-time collaboration.
+
+## v0.5.0 快速试用
 
 [真机验收清单](TESTING.md) · [测试照片](samples/Etude.png) · [换弦小练习 MusicXML](samples/Study.musicxml) · [采样来源与许可](SAMPLES.md)
 
@@ -27,7 +37,7 @@
 
 - 拍照只估计高音谱表中实心单音符头的自然音高，默认四分音符。不识别时值、调号、升降、手写或弓法。斜拍、阴影和密集符尾可能导致漏音或误判，请对照原图校正。
 - MusicXML 面向 score-partwise 首分谱首声部，最多 4096 音，建议音域 G3–C7。多声部、和弦、装饰音、变拍变调、跨小节长音等会简化。小节按累计时值生成，不自动拆分跨小节长音。把位与弓段使用自定义标记，第三方软件可能不保留。
-- 谱面重新排版，不还原教材版式。手写以起笔附近音符为锚，跨音符笔迹在换行后可能偏移。手写不进 MusicXML，原图不进 PDF 或 MusicXML。弓法与指法为教学提示，不驱动音色或自动评分。无复杂双音识别、考级评分和云同步。
+- 谱面重新排版，不还原教材版式。手写以起笔附近音符为锚，跨音符笔迹在换行后可能偏移。手写不进 MusicXML，原图不进 PDF 或 MusicXML。弓法与指法为教学提示，不驱动音色或自动评分。无复杂双音识别、考级评分或实时多人协作。
 
 ## 教材和谱源
 
@@ -39,7 +49,7 @@
 
 - JDK 17、Android SDK 35。Android Studio 打开项目根目录，或 `./gradlew :app:assembleDebug :app:testDebugUnitTest`。首次 Gradle 同步需网络。`ui-tests` 测试平板、手机横竖屏、种子谱时值和编辑持久化。
 - 无 Gradle 缓存时也能用 `JAVA_HOME=... ANDROID_HOME=... ./build-local.sh`，需要 Linux、SDK build-tools 35.0.0、平台 35。可用 `BUILD_TOOLS` 和 `ANDROID_JAR` 覆盖位置。这个独立脚本运行合成音高、谱表、跟练及图样测试，在 build 目录生成本地调试签名 APK。不要用测试密钥发布正式版。Gradle 与独立脚本的签名可能不同，使用不同密钥不能覆盖安装。
-- `Main`、`Studio` 负责界面和曲库，`Photo/Capture/Scan` 负责照片输入，`ScoreView` 管理谱面与持久化，`Listener/Practice` 负责收音和推进，`Player` 生成 PCM。无应用运行时第三方依赖。`ScoreData` 负责音符、笔迹与版本迁移，`ScorePage` 负责布局与 PDF，`MusicXml` 负责乐谱交换。
+- `Main`、`Studio` 负责界面和曲库，`Photo/Capture/Scan` 负责照片输入，`ScoreView` 管理谱面与持久化，`Listener/Practice` 负责收音和推进，`Player` 生成 PCM。Nextcloud 通信使用 OkHttp 3.14.9 和 Okio 1.17.2（Apache 2.0）；独立构建首次运行需联网下载并验证依赖，以后可复用缓存。`ScoreData` 负责音符、笔迹与版本迁移，`ScorePage` 负责布局与 PDF，`MusicXml` 负责乐谱交换。
 
 ## 许可
 

@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -37,7 +39,7 @@ final class TunerView extends View {
     int target() { return target; }
 
     void update(double frequency,int fixed,int a4) {
-        update(frequency,fixed,a4,"等待琴声");
+        update(frequency,fixed,a4,tr("等待琴声", "Waiting for a note"));
     }
     void update(double hz,int fixed,int a4,String idle) {
         voiced=hz>0 && Double.isFinite(hz);
@@ -48,14 +50,14 @@ final class TunerView extends View {
         cents=voiced?Math.rint((midi-target)*1e8)/1e6:0;
         double error=Math.abs(cents);
         label=name(target);
-        goal=String.format(Locale.CHINA,"目标 %.2f Hz",SampleBank.frequency(target,a4));
-        reading=voiced?String.format(Locale.CHINA,"实测 %.1f Hz    %+.1f 音分",hz,cents):"实测 — Hz    — 音分";
-        if(!voiced)detail=hz<0?"麦克风不可用":idle;
-        else if(error<=CENTER)detail="已对准中心";
-        else if(error<=GREEN)detail="音准良好";
-        else if(error>100)detail=cents<0?"偏低 · 请核对琴弦":"偏高 · 请核对琴弦";
-        else detail=cents<0?"偏低 · 调高一点":"偏高 · 调低一点";
-        setContentDescription(label+"，"+goal+"，"+reading+"，"+detail);
+        goal=String.format(Locale.ROOT,tr("目标 %.2f Hz", "Target %.2f Hz"),SampleBank.frequency(target,a4));
+        reading=voiced?String.format(Locale.ROOT,tr("实测 %.1f Hz    %+.1f 音分", "Input %.1f Hz    %+.1f cents"),hz,cents):tr("实测 — Hz    — 音分", "Input — Hz    — cents");
+        if(!voiced)detail=hz<0?tr("麦克风不可用", "Mic unavailable"):idle;
+        else if(error<=CENTER)detail=tr("已对准中心", "On target");
+        else if(error<=GREEN)detail=tr("音准良好", "In tune");
+        else if(error>100)detail=cents<0?tr("偏低 · 请核对琴弦", "Flat · Check the string"):tr("偏高 · 请核对琴弦", "Sharp · Check the string");
+        else detail=cents<0?tr("偏低 · 调高一点", "Flat · Tune up slightly"):tr("偏高 · 调低一点", "Sharp · Tune down slightly");
+        setContentDescription(String.join(tr("，", ", "), label, goal, reading, detail));
         invalidate();
     }
     private void text(Canvas c,String s,float x,float y,int size,int color) {
@@ -100,7 +102,7 @@ final class TunerView extends View {
             c.drawPath(pointer,paint);c.restore();
         }
         paint.setFakeBoldText(true);text(c,detail,160,173,17,color);paint.setFakeBoldText(false);
-        text(c,"绿色区间 ±5 音分 · 中线为目标音高",160,195,12,SUB);
+        text(c,tr("绿色区间 ±5 音分 · 中线为目标音高", "Green: ±5 cents · Center: target pitch"),160,195,12,SUB);
         c.restore();
     }
 }

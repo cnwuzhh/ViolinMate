@@ -143,7 +143,7 @@ final class ScorePage {
                     label(c,String.valueOf(n.bar+1),i==start?20:line,y-11,0xff607981,10);
                 }
                 if(focusFirst<0 && (i==a || i==b))label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
-                drawNote(c,i==cursor&&preview!=null?preview:n,x,y,base,i==cursor);
+                drawNote(c,i==cursor&&preview!=null?preview:n,x,y,base,i==cursor,cell);
             }
             // Draw one continuous arc for each run, carrying it across line/page breaks.
             int i=start;
@@ -172,7 +172,7 @@ final class ScorePage {
         for(int i=2;i<s.xy.size();i+=2)path.lineTo(x+s.xy.get(i),y+s.xy.get(i+1));
         c.drawPath(path,p);
     }
-    private void drawNote(Canvas c,Note n,float x,float staff,float base,boolean active) {
+    private void drawNote(Canvas c,Note n,float x,float staff,float base,boolean active,float cell) {
         int color=active?TEAL:INK,len=n.base(),s=n.step;
         float y=staff+(8-s)*5;
         if(n.triplet())label(c,"3",x,base+50,INK,12);
@@ -196,7 +196,13 @@ final class ScorePage {
         }
         if(n.finger>=0)label(c,String.valueOf(n.finger),x+(n.position==0?0:10),base+34,TEAL,13);
         if(n.position>0)label(c,ScoreData.POSITIONS[n.position],x-(n.finger>=0?7:0),base+34,INK,12);
-        if(n.region>0)label(c,ScoreData.REGIONS[n.region],x,base+row-11,GOLD,11);
+        if(n.region>0){
+            String region=Lang.title(ScoreData.REGIONS[n.region]);
+            // The English label can be wider than a dense note cell in the score or PDF.
+            p.setTextSize(11);
+            float width=p.measureText(region);
+            label(c,region,x,base+row-11,GOLD,width>cell-4?11*(cell-4)/width:11);
+        }
         if(n.bow!=0) {
             pen(GOLD,1.9f);float b=base+9;
             path.reset();

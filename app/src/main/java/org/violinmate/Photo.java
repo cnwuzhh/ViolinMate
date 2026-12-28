@@ -1,4 +1,6 @@
 package org.violinmate;
+
+import static org.violinmate.Lang.tr;
 import android.content.ContentResolver;
 import android.graphics.*;
 import android.media.ExifInterface;
@@ -11,13 +13,13 @@ final class Photo {
         options.inJustDecodeBounds=true;
         try(InputStream in=resolver.openInputStream(uri)){BitmapFactory.decodeStream(in,null,options);}
         int side=Math.max(options.outWidth,options.outHeight);
-        if(side<=0)throw new IOException("Unsupported image");
+        if(side<=0)throw new IOException(tr("不支持该图片格式", "Unsupported image"));
         options.inJustDecodeBounds=false;
         options.inSampleSize=1;
         while(side/options.inSampleSize>3000)options.inSampleSize*=2;
         Bitmap bitmap;
         try(InputStream in=resolver.openInputStream(uri)){bitmap=BitmapFactory.decodeStream(in,null,options);}
-        if(bitmap==null)throw new IOException("Cannot decode photo");
+        if(bitmap==null)throw new IOException(tr("无法解码照片", "Cannot decode photo"));
         int angle=0;
         try(InputStream in=resolver.openInputStream(uri)){
             int orientation=new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION,1);

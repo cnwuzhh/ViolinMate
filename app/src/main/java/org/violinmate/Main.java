@@ -9,6 +9,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.*;
 import static org.violinmate.Studio.*;
+import static org.violinmate.Lang.tr;
 
 public class Main extends Activity {
     private final Player audio=new Player();
@@ -52,15 +53,18 @@ public class Main extends Activity {
     ScrollView scroll(View child){ScrollView s=new ScrollView(this);s.addView(child);return s;}
     Spinner spinner(LinearLayout parent,String label,String[] items,int index){
         LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);
-        r.addView(text(label,14),dp(100),-2);Spinner s=new Spinner(this);
+        boolean stack=getResources().getConfiguration().screenWidthDp<400 && label.length()>4;
+        if(stack)r.setOrientation(LinearLayout.VERTICAL);
+        r.addView(text(label,14),stack?-1:dp(100),-2);Spinner s=new Spinner(this);
         s.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));
-        s.setSelection(index);r.addView(s,new LinearLayout.LayoutParams(0,dp(48),1));parent.addView(r);return s;
+        s.setSelection(index);r.addView(s,new LinearLayout.LayoutParams(stack?-1:0,dp(48),stack?0:1));parent.addView(r);return s;
     }
     void message(String title,String body){
-        new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("知道了",null).show();
+        new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton(tr("知道了","OK"),null).show();
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        Lang.init(this);
         library=getSharedPreferences("library",0);
         bpm=library.getInt("tempo",80);reference=library.getInt("hz",440);
         preBars=library.getInt("pre",0);division=library.getInt("division",1);speedStep=library.getInt("step",0);
@@ -82,7 +86,7 @@ public class Main extends Activity {
         for(View surface:new View[]{original,score})desk.addView(surface);
         page.addView(desk,new FrameLayout.LayoutParams(-1,-1));
         ui=new Studio(this,page,desk,score);
-        status=text("",14);status.setSingleLine();status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status=text("",14);status.setMaxLines(3);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setTextColor(Color.WHITE);status.setBackground(box(0xf2203543));status.setVisibility(View.GONE);status.setElevation(dp(7));
         page.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM));
         score.setOnClickListener(v->{if(editing()||quick){ui.update();preview();}else if(!running)hint(score.getContentDescription().toString());});
@@ -104,9 +108,10 @@ public class Main extends Activity {
             if(state.getBoolean("writing")&&screen==EDIT)write(true);
             refresh();
         }else if(score.hasDraft()){
-            new AlertDialog.Builder(this).setTitle("上次编谱尚未完成").setMessage("继续编辑可恢复草稿；放弃只移除草稿，不改变原谱。")
-                .setPositiveButton("继续编辑",(d,i)->navigate(EDIT)).setNegativeButton("放弃草稿",(d,i)->{score.beginSession();score.endSession(false);refresh();}).show();
+            new AlertDialog.Builder(this).setTitle(tr("上次编谱尚未完成","Unfinished score")).setMessage(tr("继续编辑可恢复草稿；放弃只移除草稿，不改变原谱。","Resume your draft or discard it. The saved score will not change."))
+                .setPositiveButton(tr("继续编辑","Keep editing"),(d,i)->navigate(EDIT)).setNegativeButton(tr("放弃草稿","Discard draft"),(d,i)->{score.beginSession();score.endSession(false);refresh();}).show();
         }
+        CloudSync.watch(this);
     }
     private void immersive(){
         Window w=getWindow();
@@ -125,9 +130,11 @@ public class Main extends Activity {
     void fullscreen(boolean on){stop();endQuick();full=on;score.focus(!on&&screen==PHRASE?start:-1,end);refresh();}
     void more(){
         stop();endQuick();
-        new AlertDialog.Builder(this).setTitle("曲目与工具").setItems(new String[]{"文件、导入与导出","节拍器","练习设置","全屏读谱","使用帮助","检查更新"},(d,i)->{
+        new AlertDialog.Builder(this).setTitle(tr("曲目与工具","Score & tools")).setItems(new String[]{tr("文件、导入与导出","Files, import & export"),tr("节拍器","Metronome"),tr("练习设置","Practice settings"),tr("全屏读谱","Full screen"),tr("使用帮助","Help"),tr("检查更新","Check for updates"),
+                "语言 / Language",tr("Nextcloud 同步","Nextcloud sync")},(d,i)->{
             switch(i){case 0:files.choose();break;case 1:demo(true);break;case 2:settings();break;
-                case 3:fullscreen(true);break;case 4:help();break;case 5:Updates.check(this);break;}
+                case 3:fullscreen(true);break;case 4:help();break;case 5:Updates.check(this);break;
+                case 6:Lang.choose(this);break;case 7:CloudDialog.show(this);break;}
         }).show();
     }
     @Override public void onBackPressed(){
@@ -138,10 +145,10 @@ public class Main extends Activity {
     private void leave(Runnable next){
         if(!editing()){next.run();return;}
         if(!score.dirty()){finishEdit(false,PRACTICE);next.run();return;}
-        new AlertDialog.Builder(this).setTitle("保留本次修改？").setMessage(rawTitle())
-            .setPositiveButton("保存",(d,k)->{finishEdit(true,PRACTICE);next.run();})
-            .setNegativeButton("放弃修改",(d,k)->{finishEdit(false,PRACTICE);next.run();})
-            .setNeutralButton("继续编辑",null).show();
+        new AlertDialog.Builder(this).setTitle(tr("保留本次修改？","Save changes?")).setMessage(displayTitle())
+            .setPositiveButton(tr("保存","Save"),(d,k)->{finishEdit(true,PRACTICE);next.run();})
+            .setNegativeButton(tr("放弃修改","Discard changes"),(d,k)->{finishEdit(false,PRACTICE);next.run();})
+            .setNeutralButton(tr("继续编辑","Keep editing"),null).show();
     }
     void leaveEdit(){leave(()->{});}
     void finishEdit(boolean save,int next){
@@ -155,8 +162,8 @@ public class Main extends Activity {
         if(editing()){leave(()->navigate(next));return;}
         if(next==PROOF){
             if(files.count()==0){
-                new AlertDialog.Builder(this).setTitle("校对需要原图").setMessage("这首曲谱没有原图。拍照或选择教材照片可新建识谱曲目；为本曲添加参考图可选「追加」后选择「只加原图」。")
-                    .setPositiveButton("拍照",(d,k)->files.camera(false)).setNegativeButton("相册",(d,k)->files.importPhoto()).setNeutralButton("追加",(d,k)->files.more()).show();return;
+                new AlertDialog.Builder(this).setTitle(tr("校对需要原图","Source image required")).setMessage(tr("这首曲谱没有原图。拍照或选择教材照片可新建识谱曲目；为本曲添加参考图可选「追加」后选择「只加原图」。","Take a photo or choose an image to create a new score. To add a reference to this score instead, choose Append, then Image only."))
+                    .setPositiveButton(tr("拍照","Camera"),(d,k)->files.camera(false)).setNegativeButton(tr("相册","Photos"),(d,k)->files.importPhoto()).setNeutralButton(tr("追加","Append"),(d,k)->files.more()).show();return;
             }
             reviewPhoto(0);return;
         }
@@ -174,7 +181,7 @@ public class Main extends Activity {
     void fold(){fold=!fold;refresh();}
     void quickEdit(){
         if(running||full||screen!=PRACTICE||quick)return;
-        if(score.hasDraft()){navigate(EDIT);hint("已恢复上次编辑草稿");return;}
+        if(score.hasDraft()){navigate(EDIT);hint(tr("已恢复上次编辑草稿","Draft restored"));return;}
         score.beginSession();quick=true;score.allowPitch(true);status.setVisibility(View.GONE);ui.update();
     }
     void endQuick(){if(!quick)return;quick=false;audio.stop();score.endSession(true);score.allowPitch(false);ui.update();}
@@ -183,39 +190,47 @@ public class Main extends Activity {
     void voice(){stop();violin=!violin;library.edit().putBoolean("violin",violin).apply();refresh();}
     void value(String key,int n){score.setValue(key,n);if(key.equals("ticks"))score.focus(-1,-1);ui.update();}
     void pickValue(String key,String[] names){
-        String[] choices=names.clone();choices[0]="清除";
-        new AlertDialog.Builder(this).setTitle(key.equals("region")?"弓段":"把位").setItems(choices,(d,i)->value(key,i)).show();
+        String[] choices=names.clone();choices[0]=tr("清除","Clear");
+        for(int i=1;i<choices.length;i++)choices[i]=Lang.title(choices[i]);
+        new AlertDialog.Builder(this).setTitle(key.equals("region")?tr("弓段","Bow region"):tr("把位","Position")).setItems(choices,(d,i)->value(key,i)).show();
     }
     void batch(){
-        String scope=hasRange()?"选段":"全曲";
-        new AlertDialog.Builder(this).setTitle("批量弓法 · "+scope).setMessage("逐音交替，连弓内不换弓。可一次撤销。")
-            .setPositiveButton("下弓开始",(d,i)->autoBow(1)).setNegativeButton("上弓开始",(d,i)->autoBow(-1)).setNeutralButton("取消",null).show();
+        String scope=hasRange()?tr("选段","Selection"):tr("全曲","Whole score");
+        new AlertDialog.Builder(this).setTitle(tr("批量弓法 · ","Set bowing · ")+scope).setMessage(tr("逐音交替，连弓内不换弓。可一次撤销。","Alternate bow directions, keeping each slur on one bow. Undo in one step."))
+            .setPositiveButton(tr("下弓开始","Down first"),(d,i)->autoBow(1)).setNegativeButton(tr("上弓开始","Up first"),(d,i)->autoBow(-1)).setNeutralButton(tr("取消","Cancel"),null).show();
     }
     private void autoBow(int dir){score.autoBow(hasRange()?start:0,hasRange()?end:score.size()-1,dir);ui.update();}
     void connect(){if(!hasRange()||start==end){chooseRange();return;}score.connect(start,end);ui.update();}
     private void write(boolean active){writing=active;score.ink(active);}
-    void handwriting(){write(!writing);fold=writing;refresh();if(writing)hint("单指书写，双指翻谱");}
+    void handwriting(){write(!writing);fold=writing;refresh();if(writing)hint(tr("单指书写，双指翻谱","Write with one finger. Scroll with two."));}
     void edit(String action){
         if(!editing()&&!quick)return;
         if(action.equals("clearInk")){
-            new AlertDialog.Builder(this).setMessage("清空本曲全部手写标注？").setNegativeButton("取消",null)
-                .setPositiveButton("清空",(d,i)->score.edit("clearInk")).show();return;
+            new AlertDialog.Builder(this).setMessage(tr("清空本曲全部手写标注？","Clear all handwriting on this score?")).setNegativeButton(tr("取消","Cancel"),null)
+                .setPositiveButton(tr("清空","Clear"),(d,i)->score.edit("clearInk")).show();return;
         }
-        if(action.equals("insert")&&score.size()>=4096){hint("单曲最多 4096 音");return;}
+        if(action.equals("insert")&&score.size()>=4096){hint(tr("单曲最多 4096 音","Limit: 4,096 notes per score"));return;}
         score.edit(action);start=score.rangeStart();end=score.rangeEnd();ui.update();
         if(action.equals("up")||action.equals("down"))preview();
     }
+    // Never store translated display names in the music library.
+    private static final String SCALE_TITLE="D 大调 · 一把位音阶";
+    private static final String RIEDING_TITLE="里丁 · b 小调协奏曲 Op.35 第 5–8 小节";
+    private static final String STUDY_TITLE="换弦小练习 · 连弓、休止与三连音";
     private void seed(){
+        if(!library.contains("name:scale")){
+            score.load("scale",new int[]{62,64,66,67,69,71,73,74,73,71,69,67,66,64,62});
+            score.meter(4,4,2);
+            library.edit().putString("name:scale",SCALE_TITLE).apply();
+        }
         if(library.contains("name:rieding"))return;
-        score.load("scale",new int[]{62,64,66,67,69,71,73,74,73,71,69,67,66,64,62});
-        score.meter(4,4,2);
         score.load("rieding",new int[]{78,83,78,76,74,73,71,66,67,66,67,71,69,67,66,62,59});
         int[][] n=score.fullNotes();
         for(int k:new int[]{9,10,12,13,15})n[k][1]=6;
         n[14][1]=18;n[16][1]=24;
         for(int k:new int[]{0,2,4,6,8,9,11,12,14})n[k][4]=1;
         score.replace(n,4,4,2);
-        library.edit().putString("name:rieding","里丁 · b 小调协奏曲 Op.35 第 5–8 小节").putString("name:scale","D 大调 · 一把位音阶").apply();
+        library.edit().putString("name:rieding",RIEDING_TITLE).apply();
     }
     // Original four-bar example. Install once on new devices and on upgrade.
     private void seedEtude(){
@@ -229,12 +244,21 @@ public class Main extends Activity {
             {66,18,1,2,1},{64,6,0,1},{62,24,-1,0,0,1,1}
         };
         score.load(key,null);score.replace(notes,4,4,2);
-        library.edit().putString("name:"+key,"换弦小练习 · 连弓、休止与三连音").apply();
+        library.edit().putString("name:"+key,STUDY_TITLE).apply();
     }
     String rawTitle(){return library.getString("name:"+id,"未命名");}
+    String displayTitle(){return displayTitle(id);}
+    private String displayTitle(String key){
+        String title=library.getString("name:"+key,null);
+        if(title==null)return tr("未命名","Untitled");
+        boolean builtIn=("scale".equals(key)&&SCALE_TITLE.equals(title))
+                ||("rieding".equals(key)&&RIEDING_TITLE.equals(title))
+                ||("study03".equals(key)&&STUDY_TITLE.equals(title));
+        return builtIn?Lang.title(title):title;
+    }
     private String name(String key){
         int g=library.getInt("grade:"+key,0);
-        return (g==0?"":g+" 级   ·   ")+library.getString("name:"+key,"未命名");
+        return (g==0?"":tr(g+" 级","Grade "+g)+"   ·   ")+displayTitle(key);
     }
     void open(String key){
         stop();endQuick();screen=PRACTICE;full=fold=false;id=key;library.edit().putString("last",id).apply();write(false);score.load(id,null);
@@ -247,8 +271,9 @@ public class Main extends Activity {
         for(String k:library.getAll().keySet())if(k.startsWith("name:"))ids.add(k.substring(5));
         ids.sort(Comparator.comparingInt((String k)->library.getInt("grade:"+k,0)).thenComparing(this::name));
         String[] entries=new String[ids.size()];for(int i=0;i<ids.size();i++)entries[i]=name(ids.get(i));
-        new AlertDialog.Builder(this).setTitle("本机曲库 · 按级别排列").setItems(entries,(d,i)->open(ids.get(i)))
-                .setPositiveButton("新建 / 导入",(d,i)->files.choose()).show();
+        new AlertDialog.Builder(this).setTitle(tr("本机曲库 · 按级别排列","Library · By grade")).setItems(entries,(d,i)->open(ids.get(i)))
+                .setNeutralButton(tr("Nextcloud 同步","Nextcloud sync"),(d,i)->CloudDialog.show(this))
+                .setPositiveButton(tr("新建 / 导入","New / Import"),(d,i)->files.choose()).show();
     }
     void refresh(){
         if(id==null)return;
@@ -262,22 +287,26 @@ public class Main extends Activity {
     void selectBar(){
         stop();start=score.barStart(score.index());end=score.barEnd(score.index());markRange();
     }
+    static String barLabel(int bar){return tr("第 "+bar+" 小节","Bar "+bar);}
+    static String noteLabel(int bar,int note){
+        return tr("第 "+bar+" 小节 · 第 "+note+" 音","Bar "+bar+" · Note "+note);
+    }
     void chooseRange(){
         stop();endQuick();
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);
         RadioGroup unit=new RadioGroup(this);unit.setOrientation(LinearLayout.HORIZONTAL);
         RadioButton byBar=new RadioButton(this),byNote=new RadioButton(this);
-        byBar.setText("按小节");byNote.setText("按音符");unit.addView(byBar);unit.addView(byNote);byBar.setChecked(true);form.addView(unit);
+        byBar.setText(tr("按小节","By bar"));byNote.setText(tr("按音符","By note"));unit.addView(byBar);unit.addView(byNote);byBar.setChecked(true);form.addView(unit);
         ArrayList<Integer> indices=new ArrayList<>();
         for(int i=0;i<score.size();i=score.barEnd(i)+1)indices.add(i);
         String[] labels=new String[indices.size()];
-        for(int j=0;j<labels.length;j++)labels[j]="第 "+(score.barNumber(indices.get(j))+1)+" 小节";
+        for(int j=0;j<labels.length;j++)labels[j]=barLabel(score.barNumber(indices.get(j))+1);
         int first=hasRange()?start:score.index(),last=hasRange()?end:score.index();
-        Spinner left=spinner(form,"从",labels,indices.indexOf(score.barStart(first)));
-        Spinner right=spinner(form,"到",labels,indices.indexOf(score.barStart(last)));
+        Spinner left=spinner(form,tr("从","From"),labels,indices.indexOf(score.barStart(first)));
+        Spinner right=spinner(form,tr("到","To"),labels,indices.indexOf(score.barStart(last)));
         unit.setOnCheckedChangeListener((group,which)->{
             boolean notes=byNote.isChecked();String[] options=labels;
-            if(notes){options=new String[score.size()];for(int j=0;j<options.length;j++)options[j]="第 "+(score.barNumber(j)+1)+" 节 · 第 "+(j-score.barStart(j)+1)+" 音";}
+            if(notes){options=new String[score.size()];for(int j=0;j<options.length;j++)options[j]=noteLabel(score.barNumber(j)+1,j-score.barStart(j)+1);}
             for(Spinner box:new Spinner[]{left,right}){
                 int index=box.getSelectedItemPosition();
                 int position=notes?(box==left?indices.get(index):score.barEnd(indices.get(index))):indices.indexOf(score.barStart(index));
@@ -285,12 +314,12 @@ public class Main extends Activity {
             }
         });
         if(hasRange()&&(first!=score.barStart(first)||last!=score.barEnd(last))){byNote.setChecked(true);left.setSelection(first);right.setSelection(last);}
-        new AlertDialog.Builder(this).setTitle("选择范围").setView(scroll(form)).setPositiveButton("选定",(d,k)->{
+        new AlertDialog.Builder(this).setTitle(tr("选择范围","Select range")).setView(scroll(form)).setPositiveButton(tr("选定","Select"),(d,k)->{
             int x=left.getSelectedItemPosition(),y=right.getSelectedItemPosition();
             start=Math.min(x,y);end=Math.max(x,y);
             if(byBar.isChecked()){start=indices.get(start);end=score.barEnd(indices.get(end));}
             markRange();
-        }).setNegativeButton("取消",null).setNeutralButton("全曲",(d,k)->{
+        }).setNegativeButton(tr("取消","Cancel"),null).setNeutralButton(tr("全曲","Whole score"),(d,k)->{
             if(screen==PHRASE){start=0;end=score.size()-1;markRange();}else resetSelection();
         }).show();
     }
@@ -303,11 +332,11 @@ public class Main extends Activity {
     }
     void meter(){
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);
-        Spinner beats=spinner(form,"每小节拍数",new String[]{"1","2","3","4","5","6","7","8","9","10","11","12"},score.beats()-1);
-        Spinner unit=spinner(form,"每拍时值",new String[]{"二分音符","四分音符","八分音符","十六分音符"},Integer.numberOfTrailingZeros(score.unit())-1);
-        Spinner key=spinner(form,"调号",new String[]{"7♭ · C♭","6♭ · G♭","5♭ · D♭","4♭ · A♭","3♭ · E♭","2♭ · B♭","1♭ · F","无 · C","1♯ · G","2♯ · D","3♯ · A","4♯ · E","5♯ · B","6♯ · F♯","7♯ · C♯"},score.fifths()+7);
-        form.addView(text("调号和拍号保存在本曲，改变调号不移调。",13));
-        new AlertDialog.Builder(this).setTitle("调号与拍号").setView(scroll(form)).setNegativeButton("取消",null).setPositiveButton("应用",(d,i)->{
+        Spinner beats=spinner(form,tr("每小节拍数","Beats per bar"),new String[]{"1","2","3","4","5","6","7","8","9","10","11","12"},score.beats()-1);
+        Spinner unit=spinner(form,tr("每拍时值","Beat unit"),new String[]{tr("二分音符","Half note"),tr("四分音符","Quarter note"),tr("八分音符","Eighth note"),tr("十六分音符","16th note")},Integer.numberOfTrailingZeros(score.unit())-1);
+        Spinner key=spinner(form,tr("调号","Key"),new String[]{"7♭ · C♭","6♭ · G♭","5♭ · D♭","4♭ · A♭","3♭ · E♭","2♭ · B♭","1♭ · F",tr("无 · C","None · C"),"1♯ · G","2♯ · D","3♯ · A","4♯ · E","5♯ · B","6♯ · F♯","7♯ · C♯"},score.fifths()+7);
+        form.addView(text(tr("调号和拍号保存在本曲，改变调号不移调。","The key and meter are saved with this score. Changing key does not transpose notes."),13));
+        new AlertDialog.Builder(this).setTitle(tr("调号与拍号","Key & meter")).setView(scroll(form)).setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("应用","Apply"),(d,i)->{
             int b=beats.getSelectedItemPosition()+1,u=2<<unit.getSelectedItemPosition(),f=key.getSelectedItemPosition()-7;
             if(b!=score.beats()||u!=score.unit()||f!=score.fifths()){score.meter(b,u,f);resetSelection();}
         }).show();
@@ -321,16 +350,16 @@ public class Main extends Activity {
             public void onProgressChanged(SeekBar s,int p,boolean u){value.setText((30+p)+" BPM");}
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}
         });
-        Spinner pre=spinner(form,"预备拍",new String[]{"关闭","1 小节","2 小节"},preBars);
-        Spinner sub=spinner(form,"节拍细分",new String[]{"不细分","每拍 2 次","每拍 3 次","每拍 4 次"},division-1);
-        Spinner step=spinner(form,"循环提速",new String[]{"关闭","每轮 +2 BPM","每轮 +5 BPM","每轮 +10 BPM"},speedStep==0?0:speedStep==2?1:speedStep==5?2:3);
-        Spinner hz=spinner(form,"标准 A",new String[]{"440 Hz","441 Hz","442 Hz","443 Hz"},reference-440);
-        CheckBox clicks=new CheckBox(this);clicks.setText("播放时伴拍");clicks.setChecked(click);form.addView(clicks);
-        new AlertDialog.Builder(this).setTitle("练习设置").setView(scroll(form)).setNegativeButton("取消",null).setPositiveButton("应用",(d,i)->{
+        Spinner pre=spinner(form,tr("预备拍","Count-in"),new String[]{tr("关闭","Off"),tr("1 小节","1 bar"),tr("2 小节","2 bars")},preBars);
+        Spinner sub=spinner(form,tr("节拍细分","Subdivision"),new String[]{tr("不细分","None"),tr("每拍 2 次","2 per beat"),tr("每拍 3 次","3 per beat"),tr("每拍 4 次","4 per beat")},division-1);
+        Spinner step=spinner(form,tr("循环提速","Loop speedup"),new String[]{tr("关闭","Off"),tr("每轮 +2 BPM","+2 BPM per loop"),tr("每轮 +5 BPM","+5 BPM per loop"),tr("每轮 +10 BPM","+10 BPM per loop")},speedStep==0?0:speedStep==2?1:speedStep==5?2:3);
+        Spinner hz=spinner(form,tr("标准 A","A4 reference"),new String[]{"440 Hz","441 Hz","442 Hz","443 Hz"},reference-440);
+        CheckBox clicks=new CheckBox(this);clicks.setText(tr("播放时伴拍","Click during playback"));clicks.setChecked(click);form.addView(clicks);
+        new AlertDialog.Builder(this).setTitle(tr("练习设置","Practice settings")).setView(scroll(form)).setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("应用","Apply"),(d,i)->{
             bpm=30+speed.getProgress();reference=440+hz.getSelectedItemPosition();preBars=pre.getSelectedItemPosition();division=1+sub.getSelectedItemPosition();
             speedStep=new int[]{0,2,5,10}[step.getSelectedItemPosition()];
             click=clicks.isChecked();
-            library.edit().putBoolean("click",click).putInt("tempo",bpm).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint("已保存练习设置");
+            library.edit().putBoolean("click",click).putInt("tempo",bpm).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint(tr("已保存练习设置","Practice settings saved"));
         }).show();
     }
     void hint(String message){
@@ -353,9 +382,11 @@ public class Main extends Activity {
     void demo(boolean metro){
         metronome=metro;following=false;prepare();int token=session;
         audio.play(score,bpm,score.beats(),score.unit(),violin,click,loop,metro,from,to,preBars,division,speedStep,reference,()->{
-            if(token!=session)return;stop();score.select(from);hint("示范结束 · 可再听或跟练");
+            if(token!=session)return;stop();score.select(from);hint(tr("示范结束 · 可再听或跟练","Demo finished · Replay or play along"));
         });
-        hint(metro?"节拍器 · "+bpm+" BPM · 每拍 "+division+" 次":(violin?"小提琴":"钢琴")+"示范 · "+(from+1)+"–"+(to+1)+(loop?" · 循环 +"+speedStep:""));
+        String instrument=violin?tr("小提琴","Violin"):tr("钢琴","Piano");
+        hint(metro?tr("节拍器 · "+bpm+" BPM · 每拍 "+division+" 次","Metronome · "+bpm+" BPM · "+division+"/beat"):
+                instrument+tr("示范 · "," demo · ")+(from+1)+"–"+(to+1)+(loop?tr(" · 循环 +"," · Loop +")+speedStep:""));
     }
     void requestMic(int task){
         stop();
@@ -366,12 +397,12 @@ public class Main extends Activity {
         if(task==1){tuning();return;}
         following=true;metronome=false;prepare();echo=task==3;
         if(echo&&!hasRange()){from=score.barStart(score.index());to=score.barEnd(score.index());}
-        if(firstSound(from)>to){stop();hint("所选片段只有休止符");return;}
+        if(firstSound(from)>to){stop();hint(tr("所选片段只有休止符","The selection contains only rests"));return;}
         if(echo)listenFirst();else follow();
     }
     private void listenFirst(){
         mic.stop();mode=0;refresh();int token=session;
-        hint("第 "+round+" 轮 · 先听示范 · "+practiceTempo+" BPM");
+        hint(tr("第 "+round+" 轮 · 先听示范 · ","Round "+round+" · Listen first · ")+practiceTempo+" BPM");
         audio.play(score,practiceTempo,score.beats(),score.unit(),violin,click,false,false,from,to,preBars,division,0,reference,()->{
             if(session==token)score.postDelayed(()->{if(session==token)follow();},300);
         });
@@ -380,26 +411,26 @@ public class Main extends Activity {
         return score.firstSound(i,to);
     }
     private void follow(){
-        practice.reset();mode=2;refresh();score.select(firstSound(from));hint("轮到你 · 请拉 "+TunerView.name(score.target()));
+        practice.reset();mode=2;refresh();score.select(firstSound(from));hint(tr("轮到你 · 请拉 ","Your turn · Play ")+TunerView.name(score.target()));
         mic.start(f->{
             if(mode!=2)return;
-            if(f<0){stop();hint("麦克风不可用，请检查权限或占用");return;}
+            if(f<0){stop();hint(tr("麦克风不可用，请检查权限或占用","Microphone unavailable. Check permissions or other apps."));return;}
             if(score.index()<from||score.index()>to||score.target()==0){nextSound();return;}
             double pitch=TunerView.pitch(f,reference);int target=score.target();
             boolean hit=practice.accept(pitch,target,score.index(),SystemClock.elapsedRealtime());
-            String label="目标 "+TunerView.name(target);
-            if(f==0){hint(label+" · 请拉奏");return;}
+            String label=tr("目标 ","Target ")+TunerView.name(target);
+            if(f==0){hint(label+tr(" · 请拉奏"," · Play now"));return;}
             long cents=Math.round((pitch-target)*100);
-            hint(String.format(Locale.CHINA,"%s   %s   %s%+d 音分",label,TunerView.name((int)Math.round(pitch)),Math.abs(cents)<=10?"准 ":cents>0?"偏高 ":"偏低 ",cents));
+            hint(String.format(Locale.ROOT,tr("%s   %s   %s%+d 音分","%s   %s   %s%+d cents"),label,TunerView.name((int)Math.round(pitch)),Math.abs(cents)<=10?tr("准 ","In tune "):cents>0?tr("偏高 ","Sharp "):tr("偏低 ","Flat "),cents));
             if(hit)nextSound();
         });
     }
     private void nextSound(){
         int next=firstSound(score.index()<from||score.index()>to?from:score.index()+1);
-        if(next<=to){score.select(next);hint("下一音 · "+TunerView.name(score.target()));return;}
-        if(!loop){stop();score.select(from);hint("已完成本段 · "+round+" 轮");return;}
+        if(next<=to){score.select(next);hint(tr("下一音 · ","Next note · ")+TunerView.name(score.target()));return;}
+        if(!loop){stop();score.select(from);hint(tr("已完成本段 · "+round+" 轮","Section complete · Round "+round));return;}
         round++;practiceTempo=Math.min(240,practiceTempo+speedStep);
-        if(echo)listenFirst();else{score.select(firstSound(from));hint("第 "+round+" 轮 · "+TunerView.name(score.target()));}
+        if(echo)listenFirst();else{score.select(firstSound(from));hint(tr("第 "+round+" 轮 · ","Round "+round+" · ")+TunerView.name(score.target()));}
     }
     void skip(){if(mode==2){practice.reset();nextSound();}else{stop();score.advance();}}
     private void tuning(){
@@ -409,9 +440,14 @@ public class Main extends Activity {
         int task=requested;requested=0;
         if(code==12&&results.length>0&&results[0]==0&&task!=0)requestMic(task);
         else if(task==1)tuning();
-        else hint("调音和跟练需要麦克风权限");
+        else hint(tr("调音和跟练需要麦克风权限","Allow microphone access to tune and play along."));
     }
-    @Override protected void onPause(){if(tuner!=null&&tuner.isShowing())tuner.dismiss();stop();super.onPause();}
+    @Override protected void onResume(){super.onResume();CloudSync.resume(this);}
+    @Override protected void onPause(){
+        if(tuner!=null&&tuner.isShowing())tuner.dismiss();
+        CloudSync.flush(this);
+        stop();super.onPause();
+    }
     @Override protected void onSaveInstanceState(Bundle b){
         b.putInt("screen",screen);b.putBoolean("full",full);b.putBoolean("quick",quick);b.putBoolean("fold",fold);b.putBoolean("writing",writing);b.putInt("requested",requested);
         b.putString("id",id);b.putInt("cursor",score.index());b.putInt("start",start);b.putInt("end",end);b.putBoolean("loop",loop);super.onSaveInstanceState(b);
@@ -419,8 +455,21 @@ public class Main extends Activity {
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);if(result==RESULT_OK)files.result(req,data);
     }
-    @Override protected void onDestroy(){ui.proof.release();super.onDestroy();}
+    @Override protected void onDestroy(){CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
     private void help(){
-        message("琴伴 · 离线练习室","练习：点音定位，长按或点快改调整音高、指法和弓向。轻点空白处结束快改。点全屏只读谱。\n\n编谱：上下拖动符头，点属性直接修改，完成才保存。手写时双指翻谱。校对：从曲库导入教材照片，逐小节核对原图。\n\n调音：开启麦克风拉空弦，绿区为 ±5 音分，中线为目标音。\n\n跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区或本小节先示范后模仿，不评节奏。\n\n里丁 Op.35 第 5–8 小节摘编自 Mutopia #1781，Michael Fischer v. Mollard © 2011，CC BY 4.0，原页脚另标 3.0。\nhttps://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1781\nhttps://creativecommons.org/licenses/by/4.0/");
+        message(tr("琴伴 · 离线练习室","ViolinMate · Practice guide"),
+            tr("练习：点音定位，长按或点快改调整音高、指法和弓向。轻点空白处结束快改。点全屏只读谱。",
+               "Practice: Tap a note to start there. Hold it or tap Quick to change pitch, fingering or bowing. Tap a blank area to finish. Full screen is read-only.")
+            +"\n\n"+tr("编谱：上下拖动符头，点属性直接修改，完成才保存。手写时双指翻谱。校对：从曲库导入教材照片，逐小节核对原图。",
+               "Edit: Drag a notehead up or down or tap a property. Tap Done to save. In Ink mode, scroll with two fingers. Review: Import a photo from the library and check each bar against the original.")
+            +"\n\n"+tr("调音：开启麦克风拉空弦，绿区为 ±5 音分，中线为目标音。",
+               "Tuner: Turn on the mic and play an open string. The green zone is ±5 cents. Aim for the center line.")
+            +"\n\n"+tr("跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区先示范后模仿，不评节奏。",
+               "Play along: Hold the note within ±25 cents for about 0.2 seconds to advance. Stop the bow between repeated notes. Rests are skipped. Listen: Hear the selected phrase, then repeat it. Rhythm is not scored.")
+            +"\n\n"+tr("同步：在更多或曲库中连接 Nextcloud，资料更改后自动备份。换设备时请选择版本并合并恢复，不会替换本机曲目。语言可在更多中设置。",
+               "Nextcloud: Connect in More or Library to back up changes. On another device, choose a version and merge it without replacing local scores. Change language in More.")
+            +"\n\n"+tr("里丁 Op.35 第 5–8 小节摘编自 Mutopia #1781，Michael Fischer v. Mollard © 2011，CC BY 4.0，原页脚另标 3.0。",
+               "Rieding Op. 35, bars 5–8, adapted from Mutopia #1781, Michael Fischer v. Mollard © 2011, CC BY 4.0. The original footer also lists 3.0.")
+            +"\nhttps://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1781\nhttps://creativecommons.org/licenses/by/4.0/");
     }
 }

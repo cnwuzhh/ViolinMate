@@ -13,7 +13,7 @@ import org.robolectric.shadows.ShadowAlertDialog;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(manifest=Config.NONE,sdk=34,qualifiers="sw390dp-w390dp-h844dp-port-mdpi")
+@Config(manifest=Config.NONE,sdk=34,qualifiers="zh-sw390dp-w390dp-h844dp-port-mdpi")
 public class StudioTest {
     Main a;
     ScoreView score;

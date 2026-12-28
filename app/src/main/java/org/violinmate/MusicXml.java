@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
@@ -32,15 +34,15 @@ public final class MusicXml {
     }
 
     public static Song read(InputStream input) throws IOException {
-        if (input == null) throw new IOException("未提供乐谱输入流");
+        if (input == null) throw new IOException(tr("未提供乐谱输入流", "No score input stream was provided."));
         byte[] bytes = readBytes(input, 8 * MB);
         if (bytes.length >= 2 && bytes[0] == 'P' && bytes[1] == 'K') {
             try { bytes = unpack(bytes); }
-            catch (IllegalArgumentException e) { throw new IOException("MXL 压缩包格式错误", e); }
+            catch (IllegalArgumentException e) { throw new IOException(tr("MXL 压缩包格式错误", "Invalid MXL archive."), e); }
         }
-        if (bytes.length > MAX_XML) throw new IOException("乐谱 XML 不能超过 4 MiB");
+        if (bytes.length > MAX_XML) throw new IOException(tr("乐谱 XML 不能超过 4 MiB", "Score XML cannot exceed 4 MiB."));
         Node root = parse(bytes);
-        if (!root.name.equals("score-partwise")) throw new IOException("只支持 score-partwise 格式的 MusicXML 乐谱");
+        if (!root.name.equals("score-partwise")) throw new IOException(tr("只支持 score-partwise 格式的 MusicXML 乐谱", "Only score-partwise MusicXML is supported."));
         return new Importer().convert(root);
     }
 
@@ -48,7 +50,7 @@ public final class MusicXml {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         for (int n; (n = in.read(buf)) != -1;) {
-            if (n > limit - out.size()) throw new IOException("乐谱文件超过大小限制");
+            if (n > limit - out.size()) throw new IOException(tr("乐谱文件超过大小限制", "The score exceeds the file size limit."));
             out.write(buf, 0, n);
         }
         return out.toByteArray();
@@ -63,27 +65,27 @@ public final class MusicXml {
             byte[] buffer = new byte[8192];
             for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
                 String path = e.getName();
-                if (paths.size() >= 128) throw new IOException("MXL 内文件超过 128 项");
+                if (paths.size() >= 128) throw new IOException(tr("MXL 内文件超过 128 项", "The MXL archive contains more than 128 entries."));
                 if (path.length() > 512 || path.startsWith("/") || path.contains("\\") ||
                         Arrays.asList(path.split("/")).contains("..") || !paths.add(path)) {
-                    throw new IOException("MXL 包含无效或重复路径");
+                    throw new IOException(tr("MXL 包含无效或重复路径", "The MXL archive contains an invalid or duplicate path."));
                 }
                 if (path.equals("META-INF/container.xml")) {
                     byte[] manifest = readBytes(zip, 64 * 1024);
                     total += manifest.length;
                     Node file = parse(manifest).child("rootfiles").child("rootfile");
                     target = file.path;
-                    if (target == null || target.isEmpty()) throw new IOException("MXL 缺少主乐谱路径");
+                    if (target == null || target.isEmpty()) throw new IOException(tr("MXL 缺少主乐谱路径", "The MXL archive does not specify the score path."));
                 } else {
                     String name = path.toLowerCase(Locale.ROOT);
                     if (!e.isDirectory() && !name.startsWith("meta-inf/") && fallback == null &&
                             (name.endsWith(".xml") || name.endsWith(".musicxml"))) fallback = path;
                     for (int n; (n = zip.read(buffer)) != -1;) {
                         total += n;
-                        if (total > 16 * MB) throw new IOException("MXL 解压总量超过 16 MiB");
+                        if (total > 16 * MB) throw new IOException(tr("MXL 解压总量超过 16 MiB", "The uncompressed MXL archive exceeds 16 MiB."));
                     }
                 }
-                if (total > 16 * MB) throw new IOException("MXL 解压总量超过 16 MiB");
+                if (total > 16 * MB) throw new IOException(tr("MXL 解压总量超过 16 MiB", "The uncompressed MXL archive exceeds 16 MiB."));
             }
         }
         if (target == null) target = fallback;
@@ -94,7 +96,7 @@ public final class MusicXml {
                 }
             }
         }
-        throw new IOException("MXL 中找不到主乐谱文件");
+        throw new IOException(tr("MXL 中找不到主乐谱文件", "The score was not found in the MXL archive."));
     }
 
     // Android's SAX implementations do not all support disallow-doctype-decl. Decode once,
@@ -114,16 +116,16 @@ public final class MusicXml {
         }
         String xml;
         try { xml = encoding.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(); }
-        catch (CharacterCodingException e) { throw new IOException("乐谱请保存为 UTF-8 或 UTF-16", e); }
+        catch (CharacterCodingException e) { throw new IOException(tr("乐谱请保存为 UTF-8 或 UTF-16", "Save the score as UTF-8 or UTF-16."), e); }
         if (xml.startsWith("\ufeff")) xml = xml.substring(1);
-        if (xml.isEmpty()) throw new IOException("乐谱文件为空");
+        if (xml.isEmpty()) throw new IOException(tr("乐谱文件为空", "The score file is empty."));
         int decl = xml.indexOf("<!DOCTYPE");
         if (decl >= 0) {
             Matcher m = EXTERNAL.matcher(xml).region(decl, xml.length());
             if (m.lookingAt()) xml = xml.substring(0, decl) + xml.substring(m.end());
         }
         if (xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY") || xml.indexOf(0) >= 0)
-            throw new IOException("禁止自定义 DTD 或实体声明");
+            throw new IOException(tr("禁止自定义 DTD 或实体声明", "Custom DTDs and entity declarations are not allowed."));
         Tree tree = new Tree();
         try {
             SAXParserFactory factory = SAXParserFactory.newInstance();
@@ -131,9 +133,9 @@ public final class MusicXml {
             factory.setValidating(false);
             factory.newSAXParser().parse(new InputSource(new StringReader(xml)), tree);
         } catch (SAXParseException e) {
-            throw new IOException("XML 格式错误，行 " + e.getLineNumber() + "，列 " + e.getColumnNumber(), e);
+            throw new IOException(tr("XML 格式错误，行 ", "Malformed XML at line ") + e.getLineNumber() + tr("，列 ", ", column ") + e.getColumnNumber(), e);
         } catch (SAXException | ParserConfigurationException e) {
-            throw new IOException("无法读取 XML：" + e.getMessage(), e);
+            throw new IOException(tr("无法读取 XML：", "Cannot read XML: ") + e.getMessage(), e);
         }
         return tree.root;
     }
@@ -160,11 +162,11 @@ public final class MusicXml {
         Node root;
         int count;
         @Override public InputSource resolveEntity(String publicId, String systemId) throws SAXException {
-            throw new SAXException("禁止外部实体");
+            throw new SAXException(tr("禁止外部实体", "External entities are not allowed."));
         }
         @Override public void startElement(String uri, String local, String qName, Attributes a) throws SAXException {
             if (++count > 100000 || stack.size() >= 64 || a.getLength() > 64)
-                throw new SAXException("乐谱结构过于复杂");
+                throw new SAXException(tr("乐谱结构过于复杂", "The score structure is too complex."));
             Node n = new Node(local.isEmpty() ? qName : local);
             n.type = a.getValue("type");
             n.number = a.getValue("number");
@@ -179,7 +181,7 @@ public final class MusicXml {
             text.setLength(0);
         }
         @Override public void characters(char[] ch, int start, int length) throws SAXException {
-            if (text.length() + length > 65536) throw new SAXException("单项文本过长");
+            if (text.length() + length > 65536) throw new SAXException(tr("单项文本过长", "A text field is too long."));
             text.append(ch, start, length);
         }
         @Override public void endElement(String uri, String local, String qName) {
@@ -191,7 +193,7 @@ public final class MusicXml {
 
     private static int number(String text, String field) throws IOException {
         try { return Integer.parseInt(text); }
-        catch (NumberFormatException e) { throw new IOException("无效的数字：" + field, e); }
+        catch (NumberFormatException e) { throw new IOException(tr("无效的数字：", "Invalid number: ") + field, e); }
     }
     private static boolean meter(int beats, int unit) {
         return beats >= 1 && beats <= 12 && (unit == 2 || unit == 4 || unit == 8 || unit == 16);
@@ -202,24 +204,24 @@ public final class MusicXml {
     /** Write one violin part. Irregular measures stay implicit rather than splitting an edited note. */
     public static void write(OutputStream out, String title, int[][] notes, int beats, int unit, int fifths)
             throws IOException {
-        if (out == null) throw new IOException("未提供输出流");
+        if (out == null) throw new IOException(tr("未提供输出流", "No output stream was provided."));
         if (title == null) title = "";
-        if (title.length() > 512) throw new IOException("曲名超过 512 字符");
-        if (!meter(beats, unit) || fifths < -7 || fifths > 7) throw new IOException("无效拍号或调号");
+        if (title.length() > 512) throw new IOException(tr("曲名超过 512 字符", "The title exceeds 512 characters."));
+        if (!meter(beats, unit) || fifths < -7 || fifths > 7) throw new IOException(tr("无效拍号或调号", "Invalid time or key signature."));
         if (notes == null || notes.length == 0 || notes.length > MAX_NOTES)
-            throw new IOException("音符数量应为 1–" + MAX_NOTES);
+            throw new IOException(tr("音符数量应为 1–", "The note count must be 1–") + MAX_NOTES);
         for (int i = 0; i < notes.length; i++) {
             int[] n = notes[i];
             if (n == null || n.length < 7 || (n[0] != 0 && (n[0] < 55 || n[0] > 96)) ||
                     Arrays.binarySearch(LENGTH, n[1]) < 0 || n[2] < -1 || n[2] > 1 || n[3] < -1 || n[3] > 4 ||
                     n[4] < 0 || n[4] > 1 || n[5] < 0 || n[5] > 7 || n[6] < 0 || n[6] > 6)
-                throw new IOException("第 " + (i+1) + " 音的音高、时值或标注不受支持");
+                throw new IOException(tr("第 ", "Note ") + (i+1) + tr(" 音的音高、时值或标注不受支持", ": unsupported pitch, duration or marking."));
         }
         StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<score-partwise version=\"4.0\">\n");
         for (int i = 0; i < title.length();) {
             int ch = title.codePointAt(i);
             if ((ch < 32 && ch != 9 && ch != 10 && ch != 13) || (ch >= 0xd800 && ch <= 0xdfff) ||
-                    ch == 0xfffe || ch == 0xffff) throw new IOException("曲名包含无效 XML 字符");
+                    ch == 0xfffe || ch == 0xffff) throw new IOException(tr("曲名包含无效 XML 字符", "The title contains invalid XML characters."));
             i += Character.charCount(ch);
         }
         xml.append("<work><work-title>").append(title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
@@ -294,62 +296,62 @@ public final class MusicXml {
         Song convert(Node root) throws IOException {
             song.title = root.child("work").text("work-title");
             if (song.title.isEmpty()) song.title = root.text("movement-title");
-            if (song.title.length() > 512) throw new IOException("曲名超过 512 字符");
+            if (song.title.length() > 512) throw new IOException(tr("曲名超过 512 字符", "The title exceeds 512 characters."));
             Node part = root.child("part");
-            if (part == EMPTY) throw new IOException("乐谱缺少 part 声部");
-            for (Node n : root.children) if (n.name.equals("part") && n != part) warnings.add("多乐器仅取第一分谱");
+            if (part == EMPTY) throw new IOException(tr("乐谱缺少 part 声部", "The score has no part element."));
+            for (Node n : root.children) if (n.name.equals("part") && n != part) warnings.add(tr("多乐器仅取第一分谱", "Only the first instrument part was imported"));
             for (Node measure : part.children) if (measure.name.equals("measure")) {
                 backedUp = false;
                 for (Node item : measure.children) {
                     switch (item.name) {
                         case "attributes": attributes(item); break;
-                        case "backup": backedUp = true; warnings.add("多声部仅取首声部"); break;
+                        case "backup": backedUp = true; warnings.add(tr("多声部仅取首声部", "Only the first voice was imported")); break;
                         case "forward":
                         case "note": note(item); break;
-                        case "barline": if (item.has("repeat")) warnings.add("未展开反复记号"); break;
+                        case "barline": if (item.has("repeat")) warnings.add(tr("未展开反复记号", "Repeats were not expanded")); break;
                         default: break;
                     }
                 }
             }
-            if (rows.isEmpty()) throw new IOException("第一分谱没有可导入的单音或休止符");
-            if (!slurs.isEmpty()) warnings.add("连弓未闭合");
+            if (rows.isEmpty()) throw new IOException(tr("第一分谱没有可导入的单音或休止符", "No supported notes or rests were found in the first part."));
+            if (!slurs.isEmpty()) warnings.add(tr("连弓未闭合", "Unclosed slur"));
             rows.get(rows.size()-1)[4] = 0;
             song.notes = rows.toArray(new int[rows.size()][]);
-            song.warning = String.join("；", warnings);
+            song.warning = String.join(tr("；", "; "), warnings);
             return song;
         }
 
         void attributes(Node a) throws IOException {
             divisions = a.integer("divisions", divisions);
-            if (divisions <= 0) throw new IOException("divisions 必须为正数");
-            if (a.has("transpose")) warnings.add("移调乐器按记谱音导入");
+            if (divisions <= 0) throw new IOException(tr("divisions 必须为正数", "divisions must be positive."));
+            if (a.has("transpose")) warnings.add(tr("移调乐器按记谱音导入", "Transposing instruments use written pitch"));
             if (a.has("key")) {
                 Node key = a.child("key");
                 int fifths = key.integer("fifths", 0);
-                if (!key.has("fifths") || Math.abs((long)fifths) > 7) warnings.add("不支持该调号，保留原调号");
+                if (!key.has("fifths") || Math.abs((long)fifths) > 7) warnings.add(tr("不支持该调号，保留原调号", "Unsupported key signature; kept the previous key"));
                 else if (rows.isEmpty()) song.fifths = fifths;
-                else if (song.fifths != fifths) warnings.add("中途变调仅保留初始调号");
+                else if (song.fifths != fifths) warnings.add(tr("中途变调仅保留初始调号", "Only the initial key signature was kept"));
             }
             if (a.has("time")) {
                 Node t = a.child("time");
                 if (t.text("beats").contains("+") || t.has("senza-misura")) {
-                    warnings.add("不支持复合或自由拍号，沿用原拍号"); return;
+                    warnings.add(tr("不支持复合或自由拍号，沿用原拍号", "Unsupported additive or free meter; kept the previous time signature")); return;
                 }
                 int beats = t.integer("beats", 0), unit = t.integer("beat-type", 0);
-                if (!meter(beats, unit)) warnings.add("不支持该拍号，沿用原拍号");
+                if (!meter(beats, unit)) warnings.add(tr("不支持该拍号，沿用原拍号", "Unsupported time signature; kept the previous one"));
                 else if (rows.isEmpty()) { song.beats = beats; song.unit = unit; }
-                else if (song.beats != beats || song.unit != unit) warnings.add("中途变拍仅保留初始拍号");
+                else if (song.beats != beats || song.unit != unit) warnings.add(tr("中途变拍仅保留初始拍号", "Only the initial time signature was kept"));
             }
         }
 
         void note(Node n) throws IOException {
-            if (n.has("chord")) { warnings.add("和弦仅保留首音"); return; }
-            if (n.has("grace")) { warnings.add("已跳过倚音"); return; }
-            if (n.has("unpitched")) { warnings.add("已跳过无固定音高的音符"); return; }
+            if (n.has("chord")) { warnings.add(tr("和弦仅保留首音", "Only the first note of each chord was kept")); return; }
+            if (n.has("grace")) { warnings.add(tr("已跳过倚音", "Grace notes were skipped")); return; }
+            if (n.has("unpitched")) { warnings.add(tr("已跳过无固定音高的音符", "Unpitched notes were skipped")); return; }
             String v = n.text("voice"), s = n.text("staff");
             if (backedUp || (!voice.isEmpty() && !v.isEmpty() && !voice.equals(v)) ||
                     (!staff.isEmpty() && !s.isEmpty() && !staff.equals(s))) {
-                warnings.add("多声部仅取首声部"); return;
+                warnings.add(tr("多声部仅取首声部", "Only the first voice was imported")); return;
             }
             if (!v.isEmpty()) voice = v;
             if (!s.isEmpty()) staff = s;
@@ -364,18 +366,18 @@ public final class MusicXml {
                         case "slur":
                             String id = mark.number == null ? "1" : mark.number;
                             if ("start".equals(mark.type)) slurs.add(id);
-                            if ("stop".equals(mark.type) && !slurs.remove(id)) warnings.add("连弓起点缺失");
-                            if (slurs.size() > 1) warnings.add("多层连弓已合并");
+                            if ("stop".equals(mark.type) && !slurs.remove(id)) warnings.add(tr("连弓起点缺失", "Missing slur start"));
+                            if (slurs.size() > 1) warnings.add(tr("多层连弓已合并", "Overlapping slurs were merged"));
                             break;
                         case "tuplet": break;
-                        case "tied": warnings.add("延音线未合并"); break;
-                        default: warnings.add("部分演奏记号未导入");
+                        case "tied": warnings.add(tr("延音线未合并", "Tied notes were left separate")); break;
+                        default: warnings.add(tr("部分演奏记号未导入", "Some playing techniques were not imported"));
                     }
                 }
             }
-            if (n.has("tie")) warnings.add("延音线未合并");
+            if (n.has("tie")) warnings.add(tr("延音线未合并", "Tied notes were left separate"));
             if (!slurs.isEmpty()) row[4] = 1;
-            if (rows.size() >= MAX_NOTES) throw new IOException("单曲最多 " + MAX_NOTES + " 个音符");
+            if (rows.size() >= MAX_NOTES) throw new IOException(tr("单曲最多 ", "Each score is limited to ") + MAX_NOTES + tr(" 个音符", " notes."));
             rows.add(row);
         }
 
@@ -383,24 +385,24 @@ public final class MusicXml {
             int step = STEPS.indexOf(p.text("step"));
             int octave = p.integer("octave", -1);
             if (p.text("step").length() != 1 || step < 0 || octave < 0 || octave > 9)
-                throw new IOException("第 " + (rows.size()+1) + " 音缺少有效的 step 或 octave");
+                throw new IOException(tr("第 ", "Note ") + (rows.size()+1) + tr(" 音缺少有效的 step 或 octave", ": missing or invalid step or octave."));
             double alter = 0;
             if (p.has("alter")) {
                 try { alter = Double.parseDouble(p.text("alter")); }
-                catch (NumberFormatException e) { throw new IOException("无法解析变音 alter", e); }
-                if (!(alter >= -4 && alter <= 4)) throw new IOException("无效变音 alter");
-                if (alter != Math.round(alter)) warnings.add("微分音近似到半音");
+                catch (NumberFormatException e) { throw new IOException(tr("无法解析变音 alter", "Cannot parse the alter value."), e); }
+                if (!(alter >= -4 && alter <= 4)) throw new IOException(tr("无效变音 alter", "Invalid alter value."));
+                if (alter != Math.round(alter)) warnings.add(tr("微分音近似到半音", "Microtones were rounded to the nearest semitone"));
             }
             int midi = (octave + 1) * 12 + NATURAL[step] + (int)Math.round(alter);
-            if (midi < 55 || midi > 96) warnings.add("超出 G3–C7 的音已移至音域边界");
+            if (midi < 55 || midi > 96) warnings.add(tr("超出 G3–C7 的音已移至音域边界", "Pitches outside G3–C7 were moved to the nearest limit"));
             return Math.max(55, Math.min(96, midi));
         }
 
         int duration(Node n) throws IOException {
             Node mod = n.child("time-modification");
             int actual = mod.integer("actual-notes", 1), normal = mod.integer("normal-notes", 1);
-            if (actual <= 0 || normal <= 0) throw new IOException("无效连音比例");
-            if (mod != EMPTY && (actual != 3 || normal != 2)) warnings.add("仅支持标准三连音");
+            if (actual <= 0 || normal <= 0) throw new IOException(tr("无效连音比例", "Invalid tuplet ratio."));
+            if (mod != EMPTY && (actual != 3 || normal != 2)) warnings.add(tr("仅支持标准三连音", "Only standard triplets are supported"));
             double exact;
             if (n.has("duration")) exact = n.integer("duration", 0) * 12.0 / divisions;
             else if (n.has("rest") && !n.has("type")) exact = song.beats * 48.0 / song.unit;
@@ -412,15 +414,15 @@ public final class MusicXml {
                     case "eighth": exact = 6; break;
                     case "16th": exact = 3; break;
                     case "32nd": exact = 1.5; break;
-                    default: throw new IOException("第 " + (rows.size()+1) + " 音缺少有效时值");
+                    default: throw new IOException(tr("第 ", "Note ") + (rows.size()+1) + tr(" 音缺少有效时值", ": missing or invalid duration."));
                 }
                 if (n.has("dot")) exact *= 1.5;
                 exact *= (double)normal / actual;
             }
-            if (exact <= 0) throw new IOException("时值 duration 必须为正数");
+            if (exact <= 0) throw new IOException(tr("时值 duration 必须为正数", "duration must be positive."));
             int nearest = LENGTH[0];
             for (int len : LENGTH) if (Math.abs(len-exact) < Math.abs(nearest-exact)) nearest = len;
-            if (exact != nearest) warnings.add("部分时值已近似到支持的长度");
+            if (exact != nearest) warnings.add(tr("部分时值已近似到支持的长度", "Some durations were rounded to supported values"));
             return nearest;
         }
 
@@ -431,14 +433,14 @@ public final class MusicXml {
                     case "up-bow": row[2] = -1; break;
                     case "fingering":
                         if (mark.value.matches("[0-4]") && row[3] == -1) row[3] = Integer.parseInt(mark.value);
-                        else warnings.add("已忽略复杂指法");
+                        else warnings.add(tr("已忽略复杂指法", "Complex fingerings were ignored"));
                         break;
                     case "other-technical":
                         if (mark.value.matches(POSITION + "[1-7]")) row[5] = Integer.parseInt(mark.value.substring(POSITION.length()));
                         else if (mark.value.matches(REGION + "[1-6]")) row[6] = Integer.parseInt(mark.value.substring(REGION.length()));
-                        else warnings.add("部分演奏记号未导入");
+                        else warnings.add(tr("部分演奏记号未导入", "Some playing techniques were not imported"));
                         break;
-                    default: warnings.add("部分演奏记号未导入");
+                    default: warnings.add(tr("部分演奏记号未导入", "Some playing techniques were not imported"));
                 }
             }
         }

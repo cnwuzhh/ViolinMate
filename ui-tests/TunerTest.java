@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(manifest=Config.NONE,sdk=34,qualifiers="w360dp-h740dp-port-mdpi")
+@Config(manifest=Config.NONE,sdk=34,qualifiers="zh-w360dp-h740dp-port-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
 public class TunerTest {
     private static final class ToneSpy extends Player {
@@ -73,7 +73,7 @@ public class TunerTest {
     }
 
     @Test public void phoneControlsAndToneWithoutRecording(){exerciseDialog(340,700);}
-    @Test @Config(qualifiers="w720dp-h320dp-land-mdpi")
+    @Test @Config(qualifiers="zh-w720dp-h320dp-land-mdpi")
     public void landscapeControlsAndToneWithoutRecording(){exerciseDialog(700,300);}
     private void exerciseDialog(int width,int height){
         Main a=activity();ToneSpy player=new ToneSpy();AtomicInteger reference=new AtomicInteger();

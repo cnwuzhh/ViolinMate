@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -379,10 +381,27 @@ public class ScoreView extends View {
     }
     private void describe() {
         Note n=score.notes.get(cursor);
-        String value=n.pitch==0?"休止":TunerView.name(n.pitch);
-        String duration=n.base()==48?"全":(48/n.base())+" 分";
-        setContentDescription("第 "+(n.bar+1)+" 小节 · "+value+" · "+(n.dotted()?"附点":"")+duration
-                +(n.pitch==0?"休止符":"音符")+(n.triplet()?" 三连音":"")+(n.position==0?"":" "+n.position+" 把位")+" "+ScoreData.REGIONS[n.region]);
+        String duration;
+        switch(n.base()){
+            case 48: duration=tr("全", "whole");break;
+            case 24: duration=tr("2 分", "half");break;
+            case 12: duration=tr("4 分", "quarter");break;
+            case 6: duration=tr("8 分", "eighth");break;
+            case 3: duration=tr("16 分", "sixteenth");break;
+            default: duration=tr(n.ticks+" 时值单位", n.ticks+" ticks");
+        }
+        StringBuilder description=new StringBuilder(tr("第 "+(n.bar+1)+" 小节", "Bar "+(n.bar+1)));
+        if(n.pitch!=0)description.append(" · ").append(TunerView.name(n.pitch));
+        description.append(" · ");
+        if(n.dotted())description.append(tr("附点", "dotted "));
+        description.append(duration).append(n.pitch==0?tr("休止符", " rest"):tr("音符", " note"));
+        if(n.triplet())description.append(tr(" 三连音", " triplet"));
+        if(n.bow!=0)description.append(n.bow==1?tr(" · 下弓", " · down-bow"):tr(" · 上弓", " · up-bow"));
+        if(n.finger>=0)description.append(n.finger==0?tr(" · 空弦", " · open string"):tr(" · "+n.finger+" 指", " · finger "+n.finger));
+        if(n.slur)description.append(tr(" · 连至下音", " · slur to next note"));
+        if(n.position!=0)description.append(tr(" · "+n.position+" 把位", " · position "+n.position));
+        if(n.region!=0)description.append(" · ").append(Lang.title(ScoreData.REGIONS[n.region]));
+        setContentDescription(description.toString());
     }
 
     @Override protected void onMeasure(int ws,int hs) {

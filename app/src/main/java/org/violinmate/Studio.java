@@ -7,6 +7,7 @@ import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import static org.violinmate.Lang.tr;
 
 /** Renders the four workspaces. Changing tools never replaces the active ScoreView. */
 final class Studio {
@@ -18,7 +19,7 @@ final class Studio {
     private final LinearLayout desk,top,bottom,properties,bubble;
     private final ScrollView panel;
     private final Button exit;
-    private final boolean wide,shortWindow;
+    private final boolean wide,shortWindow,compact;
     final ProofView proof;
     private TextView title,subtitle;
     private Button previous,next;
@@ -38,8 +39,10 @@ final class Studio {
     }
     private Button key(LinearLayout row,String name,Runnable cb){
         Button b=new Button(a);b.setText(name);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);
-        b.setMinHeight(0);b.setMinimumHeight(0);b.setSingleLine();b.setTextSize(15);
-        b.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        // Allow a line break between words, never in the middle of a short tab label.
+        b.setMinHeight(0);b.setMinimumHeight(0);b.setMaxLines(name.contains(" ")?2:1);
+        b.setHorizontallyScrolling(false);b.setTextSize(15);
+        b.setAutoSizeTextTypeUniformWithConfiguration(compact?10:11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         b.setStateListAnimator(null);b.setPadding(dp(3),0,dp(3),0);b.setGravity(Gravity.CENTER);
         b.setBackground(shape(Color.WHITE));b.setTextColor(INK);b.setOnClickListener(v->cb.run());
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(44),1);p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(b,p);return b;
@@ -54,15 +57,15 @@ final class Studio {
     Studio(Main main,FrameLayout page,LinearLayout surfaces,ScoreView view){
         a=main;root=page;score=view;desk=surfaces;
         int w=a.getResources().getConfiguration().screenWidthDp,h=a.getResources().getConfiguration().screenHeightDp;
-        wide=w>=700;shortWindow=h<=520;
+        wide=w>=700;shortWindow=h<=520;compact=w<390;
         proof=new ProofView(a);desk.addView(proof,0);proof.setVisibility(View.GONE);
         top=column();bottom=column();top.setBackgroundColor(Color.WHITE);bottom.setBackgroundColor(Color.WHITE);
         top.setElevation(dp(2));bottom.setElevation(dp(3));
         root.addView(top,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));root.addView(bottom,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         properties=column();properties.setPadding(dp(10),dp(6),dp(10),dp(14));panel=a.scroll(properties);panel.setBackgroundColor(PALE);root.addView(panel);
         bubble=column();GradientDrawable edge=shape(Color.WHITE);edge.setStroke(dp(1),0xffa6c7bd);bubble.setBackground(edge);bubble.setPadding(dp(6),dp(5),dp(6),dp(5));bubble.setElevation(dp(12));bubble.setVisibility(View.GONE);root.addView(bubble);
-        exit=new Button(a);exit.setText("退出全屏");exit.setTextColor(TEAL);exit.setBackground(shape(0xeef1f6f4));exit.setOnClickListener(v->a.fullscreen(false));
-        FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(dp(90),dp(44),Gravity.RIGHT|Gravity.TOP);ep.setMargins(0,dp(4),dp(5),0);root.addView(exit,ep);
+        exit=new Button(a);exit.setAllCaps(false);exit.setText(tr("退出全屏","Exit full screen"));exit.setTextSize(14);exit.setTextColor(TEAL);exit.setBackground(shape(0xeef1f6f4));exit.setOnClickListener(v->a.fullscreen(false));
+        FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(dp(128),dp(44),Gravity.RIGHT|Gravity.TOP);ep.setMargins(0,dp(4),dp(5),0);root.addView(exit,ep);
         score.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(a.quick)positionBubble();});
         score.setOnScrollChangeListener((v,x,y,ox,oy)->{if(a.quick)positionBubble();});
     }
@@ -70,29 +73,32 @@ final class Studio {
         top.removeAllViews();bottom.removeAllViews();boolean edit=a.editing(),proofing=a.screen==PROOF;
         top.setVisibility(a.full?View.GONE:View.VISIBLE);bottom.setVisibility(a.full?View.GONE:View.VISIBLE);exit.setVisibility(a.full?View.VISIBLE:View.GONE);
         LinearLayout nav=addRow(top);nav.setPadding(dp(wide?12:2),0,dp(wide?12:2),0);
-        fixed(nav,"曲库",wide?68:42,a::catalog);
-        if(wide){nav.addView(caption("琴伴",16));space(nav);}
+        fixed(nav,tr("曲库","Library"),wide?68:50,a::catalog);
+        if(wide){
+            if(a.getResources().getConfiguration().screenWidthDp>=780)nav.addView(caption(tr("琴伴","ViolinMate"),16));
+            space(nav);
+        }
         LinearLayout tabs=line();tabs.setBackground(shape(PALE));nav.addView(tabs,wide?new LinearLayout.LayoutParams(dp(318),-1):flex());
-        String[] titles={"练习","听一句","编谱","校对"};
+        String[] titles={tr("练习",compact?"Play":"Practice"),tr("听一句","Listen"),tr("编谱","Edit"),tr("校对",compact?"Check":"Review")};
         for(int i=0;i<titles.length;i++){
             final int t=i;Button b=key(tabs,titles[i],()->a.navigate(t));b.setSelected(i==a.screen);
             b.setTextColor(i==a.screen?TEAL:0xff536962);b.setBackground(shape(i==a.screen?Color.WHITE:PALE));
             if(i==a.screen){b.setTypeface(Typeface.DEFAULT_BOLD);b.setElevation(dp(2));}
         }
         if(wide)space(nav);
-        if(edit){if(wide)fixed(nav,"取消",54,a::leaveEdit);primary(fixed(nav,"完成",wide?72:46,()->a.finishEdit(true,PRACTICE)));}
+        if(edit){if(wide)fixed(nav,tr("取消","Cancel"),54,a::leaveEdit);primary(fixed(nav,tr("完成","Done"),wide?72:46,()->a.finishEdit(true,PRACTICE)));}
         else{
-            fixed(nav,"调音",wide?62:41,()->a.requestMic(1));
-            if(wide)fixed(nav,"全屏",52,()->a.fullscreen(true));
-            fixed(nav,"更多",wide?54:38,a::more);
+            fixed(nav,tr("调音",compact?"Tune":"Tuner"),wide?62:42,()->a.requestMic(1));
+            if(wide)fixed(nav,tr("全屏","Full screen"),80,()->a.fullscreen(true));
+            fixed(nav,tr("更多","More"),wide?54:41,a::more);
         }
         boolean info=!wide||!shortWindow||proofing;
         LinearLayout line=info?addRow(top):null;title=caption("",wide?19:16);title.setTypeface(Typeface.DEFAULT_BOLD);subtitle=caption("",13);subtitle.setTextColor(0xff526d69);
         if(info){
             line.setPadding(dp(wide?14:4),0,dp(wide?14:4),0);line.addView(title,flex());if(wide)line.addView(subtitle);
-            if(proofing){outline(fixed(line,"原图",53,this::pages));fixed(line,"复位",47,proof::resetZoom);}
-            if(edit)outline(fixed(line,a.fold?"展开属性":"收起属性",75,a::fold));
-            else if(!a.running){if(a.screen==PRACTICE)active(fixed(line,"快改",54,a::quickEdit),true);outline(fixed(line,a.hasRange()?"改选段":"选段",64,a::chooseRange));}
+            if(proofing){outline(fixed(line,tr("原图","Source"),53,this::pages));fixed(line,tr("复位","Reset"),47,proof::resetZoom);}
+            if(edit)outline(fixed(line,a.fold?tr("展开属性","Show tools"):tr("收起属性","Hide tools"),75,a::fold));
+            else if(!a.running){if(a.screen==PRACTICE)active(fixed(line,tr("快改","Quick"),54,a::quickEdit),true);outline(fixed(line,a.hasRange()?tr("改选段","Range"):tr("选段","Select"),64,a::chooseRange));}
         }
         previous=next=null;
         if(edit)editorDock();else practiceDock();
@@ -117,40 +123,40 @@ final class Studio {
             int first=score.barNumber(a.start),last=score.barNumber(a.end),count=score.barNumber(score.size()-1)+1;
             int limit=Math.min(count,wide?10:5),offset=Math.max(0,Math.min(count-limit,first-limit/3));
             for(int j=offset;j<offset+limit;j++){
-                final int bar=j;Button b=key(bars,"第 "+(bar+1)+" 节",()->{score.selectBar(bar);a.selectBar();});
+                final int bar=j;Button b=key(bars,tr("第 "+(bar+1)+" 节","Bar "+(bar+1)),()->{score.selectBar(bar);a.selectBar();});
                 if(j>=first&&j<=last)active(b,true);else outline(b);
             }
         }
-        if(!wide&&!a.running&&!shortWindow){LinearLayout settings=addRow(bottom);speed(settings);voice(settings);loop(settings);key(settings,"全屏",()->a.fullscreen(true));}
+        if(!wide&&!a.running&&!shortWindow){LinearLayout settings=addRow(bottom);speed(settings);voice(settings);loop(settings);key(settings,tr("全屏","Full screen"),()->a.fullscreen(true));}
         LinearLayout play=addRow(bottom);play.setPadding(dp(wide?14:4),0,dp(wide?14:4),0);
         if(a.running){
             if(wide)space(play);
-            key(play,"重来",a::restart);if(a.mode==2)key(play,"跳过",a::skip);
-            Button stop=key(play,"停止",a::stop);stop.setTextColor(Color.WHITE);stop.setBackground(shape(0xffb63d32));if(wide)space(play);return;
+            key(play,tr("重来","Restart"),a::restart);if(a.mode==2)key(play,tr("跳过","Skip"),a::skip);
+            Button stop=key(play,tr("停止","Stop"),a::stop);stop.setTextColor(Color.WHITE);stop.setBackground(shape(0xffb63d32));if(wide)space(play);return;
         }
-        if(wide){speed(play);voice(play);if(shortWindow)key(play,"选段",a::chooseRange);space(play);}
+        if(wide){speed(play);voice(play);if(shortWindow)key(play,tr("选段","Select"),a::chooseRange);space(play);}
         if(!wide&&shortWindow)speed(play);
-        if(phrase)enable(key(play,"上一句",()->a.adjacent(-1)),a.start>0);
-        else if(shortWindow&&wide)key(play,"快改",a::quickEdit);
-        if(phrase)primary(key(play,"听一句",()->a.requestMic(3)));else outline(key(play,"示范",()->a.demo(false)));
-        if(phrase)enable(key(play,"下一句",()->a.adjacent(1)),a.end<score.size()-1);
-        Button follow=key(play,"跟练",()->a.requestMic(2));if(!phrase)primary(follow);
-        if(wide){space(play);if(!phrase)key(play,"本小节",a::selectBar);key(play,"回首",()->score.select(a.hasRange()?a.start:0));loop(play);}
+        if(phrase)enable(key(play,tr("上一句",wide?"Prev phrase":"Prev"),()->a.adjacent(-1)),a.start>0);
+        else if(shortWindow&&wide)key(play,tr("快改","Quick"),a::quickEdit);
+        if(phrase)primary(key(play,tr("听一句","Listen"),()->a.requestMic(3)));else outline(key(play,tr("示范","Demo"),()->a.demo(false)));
+        if(phrase)enable(key(play,tr("下一句",wide?"Next phrase":"Next"),()->a.adjacent(1)),a.end<score.size()-1);
+        Button follow=key(play,tr("跟练","Play along"),()->a.requestMic(2));if(!phrase)primary(follow);
+        if(wide){space(play);if(!phrase)key(play,tr("本小节","This bar"),a::selectBar);key(play,tr("回首","To start"),()->score.select(a.hasRange()?a.start:0));loop(play);}
     }
     private void speed(LinearLayout row){key(row,a.bpm+" BPM",a::settings);}
-    private void voice(LinearLayout row){key(row,a.violin?"小提琴":"钢琴",a::voice);}
-    private void loop(LinearLayout row){active(key(row,"循环",()->{a.loop=!a.loop;render();}),a.loop);}
+    private void voice(LinearLayout row){key(row,a.violin?tr("小提琴","Violin"):tr("钢琴","Piano"),a::voice);}
+    private void loop(LinearLayout row){active(key(row,tr("循环","Loop"),()->{a.loop=!a.loop;render();}),a.loop);}
     private void editorDock(){
         LinearLayout l=addRow(bottom);
-        if(a.writing){key(l,"撤销",()->a.edit("undo"));key(l,"重做",()->a.edit("redo"));key(l,"清空笔迹",()->a.edit("clearInk"));primary(key(l,"退出手写",a::handwriting));return;}
-        key(l,"撤销",()->a.edit("undo"));key(l,"重做",()->a.edit("redo"));
+        if(a.writing){key(l,tr("撤销","Undo"),()->a.edit("undo"));key(l,tr("重做","Redo"),()->a.edit("redo"));key(l,tr("清空笔迹","Clear ink"),()->a.edit("clearInk"));primary(key(l,tr("退出手写","Exit ink"),a::handwriting));return;}
+        key(l,tr("撤销","Undo"),()->a.edit("undo"));key(l,tr("重做","Redo"),()->a.edit("redo"));
         if(a.screen==PROOF){
-            key(l,"上节",()->jumpBar(-1));key(l,"下节",()->jumpBar(1));primary(key(l,"确认本节",this::verify));
+            key(l,tr("上节","Prev bar"),()->jumpBar(-1));key(l,tr("下节","Next bar"),()->jumpBar(1));primary(key(l,tr("确认本节","Confirm"),this::verify));
         }else{
-            key(l,"手写",a::handwriting);key(l,"选段",a::chooseRange);key(l,"拍号调号",a::meter);
-            if(shortWindow)key(l,a.fold?"展开":"收起",a::fold);
+            key(l,tr("手写","Ink"),a::handwriting);key(l,tr("选段","Select"),a::chooseRange);key(l,tr("拍号调号",wide?"Key & meter":"Key / beat"),a::meter);
+            if(shortWindow&&wide)key(l,a.fold?tr("展开","Show"):tr("收起","Hide"),a::fold);
         }
-        if(wide||a.screen!=PROOF){previous=key(l,"上一音",()->a.step(-1));primary(next=key(l,"下一音",()->a.step(1)));}
+        if(wide||a.screen!=PROOF){previous=key(l,tr("上一音",wide?"Prev note":"Prev"),()->a.step(-1));primary(next=key(l,tr("下一音",wide?"Next note":"Next"),()->a.step(1)));}
     }
     private void values(LinearLayout parent,String key,String[] values,int[] ids,int current){
         LinearLayout line=addRow(parent);
@@ -160,37 +166,43 @@ final class Studio {
     }
     private void inspector(LinearLayout parent,boolean quick){
         parent.removeAllViews();int[] n=score.selected();boolean rest=n[0]==0;
-        if(!quick)parent.addView(caption("第 "+(score.barNumber(score.index())+1)+" 小节 · 第 "+(score.index()-score.barStart(score.index())+1)+" 音",13));
-        LinearLayout l=addRow(parent);TextView note=caption(rest?"休止":TunerView.name(n[0]),quick?17:24);note.setTypeface(Typeface.DEFAULT_BOLD);note.setIncludeFontPadding(false);note.setPadding(dp(3),0,0,0);l.addView(note,dp(quick?62:75),-2);
-        if(!rest){enable(key(l,"−",()->a.edit("down")),n[0]>1);enable(key(l,"+",()->a.edit("up")),n[0]<127);key(l,"试听",a::preview);}
-        else key(l,"还原音符",()->a.edit("rest"));
-        if(quick){enable(key(l,"撤销",()->a.edit("undo")),score.canUndo());primary(key(l,"完成",a::endQuick));}
+        if(!quick)parent.addView(caption(Main.noteLabel(score.barNumber(score.index())+1,score.index()-score.barStart(score.index())+1),13));
+        LinearLayout l=addRow(parent);TextView note=caption(rest?tr("休止","Rest"):TunerView.name(n[0]),quick?17:24);note.setTypeface(Typeface.DEFAULT_BOLD);note.setIncludeFontPadding(false);note.setPadding(dp(3),0,0,0);l.addView(note,dp(quick?62:75),-2);
+        if(!rest){enable(key(l,"−",()->a.edit("down")),n[0]>1);enable(key(l,"+",()->a.edit("up")),n[0]<127);key(l,tr("试听","Play"),a::preview);}
+        else key(l,tr("还原音符","Restore note"),()->a.edit("rest"));
+        if(quick){enable(key(l,tr("撤销","Undo"),()->a.edit("undo")),score.canUndo());primary(key(l,tr("完成","Done"),a::endQuick));}
         if(!rest){
-            if(!quick&&wide)parent.addView(caption("弓向",14));
-            values(parent,"bow",new String[]{"下弓","上弓","清除"},new int[]{1,-1,0},n[2]);
-            if(!quick&&wide)parent.addView(caption("指法",14));
+            if(!quick&&wide)parent.addView(caption(tr("弓向","Bow direction"),14));
+            values(parent,"bow",new String[]{tr("下弓","Down bow"),tr("上弓","Up bow"),tr("清除","Clear")},new int[]{1,-1,0},n[2]);
+            if(!quick&&wide)parent.addView(caption(tr("指法","Fingering"),14));
             values(parent,"finger",new String[]{"0","1","2","3","4"},new int[]{0,1,2,3,4},n[3]);
         }
         if(quick)return;
-        if(!wide&&a.screen==PROOF){LinearLayout nav=addRow(parent);previous=key(nav,"上一音",()->a.step(-1));primary(next=key(nav,"下一音",()->a.step(1)));}
-        parent.addView(caption("时值",14));values(parent,"ticks",new String[]{"十六分","八分","四分","二分","全音"},new int[]{3,6,12,24,48},n[1]);
-        l=addRow(parent);key(l,"附点",()->a.edit("dot"));key(l,"三连音",()->a.edit("triplet"));active(key(l,"休止",()->a.edit("rest")),rest);
-        parent.addView(caption("音符与演奏法",14));l=addRow(parent);key(l,"插入",()->a.edit("insert"));key(l,"删除",()->a.edit("delete"));active(key(l,"连下音",()->a.edit("slur")),n[4]!=0);
-        l=addRow(parent);key(l,"批量弓法",a::batch);key(l,"选段连弓",a::connect);
-        if(!rest){l=addRow(parent);key(l,"把位 · "+ScoreData.POSITIONS[n[5]],()->a.pickValue("position",ScoreData.POSITIONS));key(l,"弓段 · "+ScoreData.REGIONS[n[6]],()->a.pickValue("region",ScoreData.REGIONS));}
-        if(!wide)key(addRow(parent),"放弃修改",a::leaveEdit);
+        if(!wide&&a.screen==PROOF){LinearLayout nav=addRow(parent);previous=key(nav,tr("上一音","Prev note"),()->a.step(-1));primary(next=key(nav,tr("下一音","Next note"),()->a.step(1)));}
+        parent.addView(caption(tr("时值","Duration"),14));values(parent,"ticks",new String[]{tr("十六分","1/16"),tr("八分","1/8"),tr("四分","1/4"),tr("二分","1/2"),tr("全音","1/1")},new int[]{3,6,12,24,48},n[1]);
+        l=addRow(parent);key(l,tr("附点","Dot"),()->a.edit("dot"));key(l,tr("三连音","Triplet"),()->a.edit("triplet"));active(key(l,tr("休止","Rest"),()->a.edit("rest")),rest);
+        parent.addView(caption(tr("音符与演奏法","Notes & technique"),14));l=addRow(parent);key(l,tr("插入","Insert"),()->a.edit("insert"));key(l,tr("删除","Delete"),()->a.edit("delete"));active(key(l,tr("连下音","Slur next"),()->a.edit("slur")),n[4]!=0);
+        l=addRow(parent);key(l,tr("批量弓法","Set bowing"),a::batch);key(l,tr("选段连弓","Slur range"),a::connect);
+        if(!rest){l=addRow(parent);key(l,tr("把位","Position")+attribute(ScoreData.POSITIONS[n[5]]),()->a.pickValue("position",ScoreData.POSITIONS));key(l,tr("弓段","Bow")+attribute(ScoreData.REGIONS[n[6]]),()->a.pickValue("region",ScoreData.REGIONS));}
+        if(!wide)key(addRow(parent),tr("放弃修改","Discard changes"),a::leaveEdit);
     }
+    private String attribute(String raw){return raw.isEmpty()?"":" · "+Lang.title(raw);}
     void update(){
         if(title==null||a.id==null)return;
         int i=score.index(),bar=score.barNumber(i),count=score.barNumber(score.size()-1)+1;
-        String range=a.hasRange()?"第 "+(score.barNumber(a.start)+1)+"–"+(score.barNumber(a.end)+1)+" 小节":"全曲";
-        title.setText(a.screen==PHRASE?range+(wide?"   ·   "+a.rawTitle():""):a.rawTitle());
-        subtitle.setText(a.running?(a.mode==2?"轮到你":"示范中"):a.screen==PHRASE?"先听，再模仿":a.editing()?"第 "+(bar+1)+" / "+count+" 小节":range+"    "+score.beats()+"/"+score.unit());
+        String range=tr("全曲","Whole score");
+        if(a.hasRange()){
+            int start=score.barNumber(a.start)+1,end=score.barNumber(a.end)+1;
+            range=start==end?Main.barLabel(start):tr("第 "+start+"–"+end+" 小节","Bars "+start+"–"+end);
+        }
+        String progress=tr("第 "+(bar+1)+" / "+count+" 小节","Bar "+(bar+1)+" of "+count);
+        title.setText(a.screen==PHRASE?range+(wide?"   ·   "+a.displayTitle():""):a.displayTitle());
+        subtitle.setText(a.running?(a.mode==2?tr("轮到你","Your turn"):tr("示范中","Playing")):a.screen==PHRASE?tr("先听，再模仿","Listen, then repeat"):a.editing()?progress:range+"    "+score.beats()+"/"+score.unit());
         if(a.screen==PROOF){
             if(checkedRevision!=score.generation()){checked.clear(bar);checkedRevision=score.generation();}
             score.focus(score.barStart(i),score.barEnd(i));locate();
-            title.setText("第 "+(bar+1)+" / "+count+" 小节"+(wide?"    已核对 "+checked.cardinality()+" 节":""));
-            subtitle.setText("原图 "+(proofPage+1)+" / "+a.files.count());
+            title.setText(progress+(wide?tr("    已核对 "+checked.cardinality()+" 节","    Checked: "+checked.cardinality()):""));
+            subtitle.setText(tr("原图 ","Source ")+(proofPage+1)+" / "+a.files.count());
         }
         if(a.editing()&&!a.fold)inspector(properties,false);
         if(previous!=null){enable(previous,i>0);enable(next,i<score.size()-1);}
@@ -230,8 +242,8 @@ final class Studio {
         else proof.locate(i-offset,Math.max(0,score.barStart(i)-offset),Math.min(size>0?size-1:Integer.MAX_VALUE,score.barEnd(i)-offset));
     }
     private void pages(){
-        String[] list=new String[a.files.count()+1];list[0]="自动跟随";for(int i=1;i<list.length;i++)list[i]="原图第 "+i+" 页";
-        new AlertDialog.Builder(a).setTitle("对照原图").setItems(list,(d,i)->{
+        String[] list=new String[a.files.count()+1];list[0]=tr("自动跟随","Follow score");for(int i=1;i<list.length;i++)list[i]=tr("原图第 "+i+" 页","Source page "+i);
+        new AlertDialog.Builder(a).setTitle(tr("对照原图","Source images")).setItems(list,(d,i)->{
             manualPage=i>0;if(i>0){rangePage=i-1;int first=score.firstOnPage(rangePage);if(first<0)first=a.files.firstNote(rangePage);if(first>=0)score.select(first);}update();
         }).show();
     }
@@ -239,7 +251,7 @@ final class Studio {
     private void verify(){
         int current=score.barNumber(score.index()),count=score.barNumber(score.size()-1)+1;checked.set(current);
         int b=checked.nextClearBit(current+1);if(b>=count)b=checked.nextClearBit(0);
-        if(b>=count){a.finishEdit(true,PRACTICE);a.hint("已核对全部小节");return;}
+        if(b>=count){a.finishEdit(true,PRACTICE);a.hint(tr("已核对全部小节","All bars checked"));return;}
         score.selectBar(b);update();
     }
 }

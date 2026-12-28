@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -22,7 +24,7 @@ final class Updates {
 
     private static String[] parts(String version) {
         if (!version.matches("v?[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}")) {
-            throw new IllegalArgumentException("Unexpected version");
+            throw new IllegalArgumentException(tr("版本号格式不正确", "Unexpected version"));
         }
         return version.replace("v", "").split("\\.");
     }
@@ -48,11 +50,11 @@ final class Updates {
 
     static Result parse(JSONObject release, String current) throws Exception {
         if (release.optBoolean("draft") || release.optBoolean("prerelease")) {
-            throw new IOException("Not stable");
+            throw new IOException(tr("不是正式版本", "Not stable"));
         }
         String tag = release.getString("tag_name");
-        String info = "当前版本：" + current + "\n最新正式版：" + tag;
-        if (!newer(tag, current)) return new Result("暂无更新", info, null, null);
+        String info = tr("当前版本：", "Installed: ") + current + tr("\n最新正式版：", "\nLatest release: ") + tag;
+        if (!newer(tag, current)) return new Result(tr("暂无更新", "Up to date"), info, null, null);
         String notes = release.optString("body", "").trim();
         if (notes.length() > 600) notes = notes.substring(0, 600) + "…";
         String apk = RELEASES + "/download/" + tag + "/ViolinMate.apk";
@@ -61,11 +63,11 @@ final class Updates {
             JSONObject asset = assets.getJSONObject(i);
             if (apk.equals(asset.optString("browser_download_url")) &&
                     "uploaded".equals(asset.optString("state"))) {
-                return new Result("发现新版本", info + "\n\n" + notes, apk, "下载 APK");
+                return new Result(tr("发现新版本", "Update available"), info + "\n\n" + notes, apk, tr("下载 APK", "Download APK"));
             }
         }
-        return new Result("发现新版本", info + "\n\n暂未找到安装包，请查看发布页。",
-                RELEASES + "/tag/" + tag, "查看发布页");
+        return new Result(tr("发现新版本", "Update available"), info + tr("\n\n暂未找到安装包，请查看发布页。", "\n\nNo APK was found. Check the release page."),
+                RELEASES + "/tag/" + tag, tr("查看发布页", "View release"));
     }
 
     private static Result fetch(String current) throws Exception {
@@ -79,7 +81,7 @@ final class Updates {
             c.setRequestProperty("Accept", "application/vnd.github+json");
             int code = c.getResponseCode();
             if (code == 403 || code == 429) {
-                return new Result("检查更新受限", "GitHub 暂时限制访问，请稍后重试。", RELEASES, "查看发布页");
+                return new Result(tr("检查更新受限", "Update check limited"), tr("GitHub 暂时限制访问，请稍后重试。", "GitHub is limiting requests. Try again later."), RELEASES, tr("查看发布页", "View release"));
             }
             if (code != 200) throw new IOException("HTTP " + code);
             try (InputStream in = c.getInputStream()) {
@@ -87,7 +89,7 @@ final class Updates {
                 byte[] buf = new byte[4096];
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    if (data.size() + n > 1024 * 1024) throw new IOException("Response too large");
+                    if (data.size() + n > 1024 * 1024) throw new IOException(tr("更新信息过大", "Response too large"));
                     data.write(buf, 0, n);
                 }
                 return parse(new JSONObject(data.toString("UTF-8")), current);
@@ -98,25 +100,25 @@ final class Updates {
     }
 
     static void check(Activity activity) {
-        Toast.makeText(activity,"正在检查更新…",Toast.LENGTH_SHORT).show();
+        Toast.makeText(activity,tr("正在检查更新…", "Checking for updates…"),Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             Result result;
             try {
                 String current = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
                 result = fetch(current);
             } catch (Exception ex) {
-                result = new Result("暂时无法检查更新", "请检查网络或稍后重试，离线练琴不受影响。", RELEASES, "查看发布页");
+                result = new Result(tr("暂时无法检查更新", "Cannot check for updates"), tr("请检查网络或稍后重试，离线练琴不受影响。", "Check your connection or try again later. You can still practice offline."), RELEASES, tr("查看发布页", "View release"));
             }
             Result r = result;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
-                        .setTitle(r.title).setMessage(r.message).setNegativeButton("关闭", null);
+                        .setTitle(r.title).setMessage(r.message).setNegativeButton(tr("关闭", "Close"), null);
                 if (r.link != null) dialog.setPositiveButton(r.action, (d, i) -> {
                     try {
                         activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.link)));
                     } catch (ActivityNotFoundException e) {
-                        Toast.makeText(activity, "没有可打开链接的浏览器", Toast.LENGTH_LONG).show();
+                        Toast.makeText(activity, tr("没有可打开链接的浏览器", "No browser can open this link."), Toast.LENGTH_LONG).show();
                     }
                 });
                 dialog.show();

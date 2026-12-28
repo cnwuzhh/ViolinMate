@@ -1,5 +1,7 @@
 package org.violinmate;
 
+import static org.violinmate.Lang.tr;
+
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -58,14 +60,13 @@ final class TunerDialog extends AlertDialog {
         form.setPadding(pad,pad,pad,pad);
         LinearLayout top=layout(true);
         form.addView(top,-1,-2);
-        TextView title=text("小提琴调音器",19,INK);
+        TextView title=text(tr("小提琴调音器", "Violin tuner"),19,INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         referenceButton=button("",v->changeReference());
-        referenceButton.setContentDescription("调整 A4 参考频率，440 至 443 Hz");
         top.addView(referenceButton,dp(104),dp(44));
         Button close=button("×",v->dismiss());
-        close.setTextSize(24);close.setContentDescription("关闭");style(close,PAPER,INK,false);
+        close.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);close.setTextSize(24);close.setContentDescription(tr("关闭", "Close"));style(close,PAPER,INK,false);
         top.addView(close,dp(44),dp(44));
 
         LinearLayout body=layout(compact);
@@ -77,13 +78,14 @@ final class TunerDialog extends AlertDialog {
         level=new ProgressBar(getContext(),null,android.R.attr.progressBarStyleHorizontal);
         level.setProgressTintList(ColorStateList.valueOf(GREEN));
         level.setProgressBackgroundTintList(ColorStateList.valueOf(EDGE));
-        level.setContentDescription("输入音量");
+        level.setContentDescription(tr("输入音量", "Input level"));
         gauge.addView(level,-1,dp(12));
         LinearLayout controls=layout(false);
         LinearLayout keys=layout(true);
         for(int i=0;i<STRINGS.length;i++){
             final int midi=STRINGS[i];
-            Button key=button(i==0?"自动":TunerView.name(midi).substring(0,1),v->selectString(midi));
+            Button key=button(i==0?tr("自动", "Auto"):TunerView.name(midi).substring(0,1),v->selectString(midi));
+            if(midi!=0)key.setContentDescription(tr("锁定琴弦 ", "Lock string ")+TunerView.name(midi));
             strings[i]=key;
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);
             if(i>0)lp.leftMargin=dp(4);
@@ -102,10 +104,10 @@ final class TunerDialog extends AlertDialog {
         controls.addView(status,-1,-2);
         inputButton=button("",v->toggleInput());
         controls.addView(inputButton,-1,dp(48));
-        toneButton=button("播放标准音",v->toggleTone());
+        toneButton=button(tr("播放标准音", "Play reference tone"),v->toggleTone());
         LinearLayout.LayoutParams toneParams=new LinearLayout.LayoutParams(-1,dp(46));
         toneParams.topMargin=dp(8);controls.addView(toneButton,toneParams);
-        TextView privacy=text("仅本机测音，不保存、不上传。",12,MUTED);
+        TextView privacy=text(tr("仅本机测音，不保存、不上传。", "Audio stays on this device and is not saved."),12,MUTED);
         privacy.setPadding(0,dp(7),0,0);privacy.setGravity(Gravity.CENTER);
         controls.addView(privacy,-1,-2);
         ScrollView scroll=new ScrollView(getContext());scroll.addView(form,-1,-2);
@@ -143,16 +145,17 @@ final class TunerDialog extends AlertDialog {
     }
     private void refresh(){
         referenceButton.setText("A = "+reference+" Hz");
+        referenceButton.setContentDescription(tr("调整 A4 参考频率，440 至 443 Hz", "Change A4 reference, 440 to 443 Hz")+" · "+reference+" Hz");
         referenceButton.setEnabled(!playing);
         for(Button b:strings)b.setEnabled(!playing);
         inputButton.setEnabled(!playing||listening);
-        inputButton.setText(listening?"停止收音":"开启麦克风");
+        inputButton.setText(listening?tr("停止收音", "Stop listening"):tr("开启麦克风", "Enable microphone"));
         style(inputButton,listening?RED:GREEN,PAPER,false);
-        toneButton.setText(playing?"停止标准音":"播放标准音");
-        status.setText(playing?(listening?"正在播放标准音 · 暂停收音":"正在播放标准音"):
-                lastHz<0?"请检查麦克风权限或占用后重试":listening?"正在收音 · 请单独拉一根空弦":"开启麦克风后，请拉一根空弦");
+        toneButton.setText(playing?tr("停止标准音", "Stop reference tone"):tr("播放标准音", "Play reference tone"));
+        status.setText(playing?(listening?tr("正在播放标准音 · 暂停收音", "Reference playing · Mic paused"):tr("正在播放标准音", "Playing reference tone")):
+                lastHz<0?tr("请检查麦克风权限或占用后重试", "Check microphone access and try again."):listening?tr("正在收音 · 请单独拉一根空弦", "Listening · Play one open string"):tr("开启麦克风后，请拉一根空弦", "Enable the mic and play one open string."));
         if(!listening||playing)level.setProgress(0);
-        meter.update(lastHz,locked,reference,playing?"标准音":listening?"等待琴声":"对准绿色区域");
+        meter.update(lastHz,locked,reference,playing?tr("标准音", "Reference tone"):listening?tr("等待琴声", "Waiting for a note"):tr("对准绿色区域", "Aim for the green zone"));
     }
     private void toggleInput(){
         listening=!listening;lastHz=0;
@@ -201,6 +204,7 @@ final class TunerDialog extends AlertDialog {
     private Button button(String s,View.OnClickListener click){
         Button b=new Button(getContext());b.setAllCaps(false);b.setText(s);b.setTextSize(14);
         b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(0,0,0,0);
+        b.setSingleLine();b.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         b.setOnClickListener(click);b.setStateListAnimator(null);b.setElevation(0);
         style(b,PAPER,INK,true);return b;
     }
