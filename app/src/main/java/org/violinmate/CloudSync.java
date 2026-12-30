@@ -17,6 +17,8 @@ import static org.violinmate.Lang.tr;
 /** Single-writer, local-first snapshots. No credentials, jobs or network calls in local mode. */
 final class CloudSync {
     private static final int JOB=0x564d05;
+    // Whitelist only backed-up stores. catalog_device (recent, cursor, bar and
+    // catalog navigation) must not schedule a full upload on every visit.
     private static final String[] LOCAL={"library","violin_score_v1","violin_score_drafts_v1"};
     private static final Handler main=new Handler(Looper.getMainLooper());
     static final ExecutorService io=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"ViolinMate-cloud");t.setDaemon(true);return t;});
@@ -24,7 +26,9 @@ final class CloudSync {
     private static Context app;
     private static final Set<Main> watched=Collections.newSetFromMap(new WeakHashMap<>());
     private static final SharedPreferences.OnSharedPreferenceChangeListener listener=(prefs,key)->{
-        if(app!=null&&!"last".equals(key)&&enabled(app))dirty(app);
+        if(app==null||!enabled(app))return;
+        if(("last".equals(key)||"archive:committed".equals(key))&&prefs==app.getSharedPreferences("library",0))return;
+        dirty(app);
     };
     private static final Runnable enqueue=()->{if(app!=null&&pending(app))schedule(app,0);};
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("vm_backup_state_v1",0);}

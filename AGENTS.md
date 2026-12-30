@@ -1,6 +1,6 @@
 # 琴伴 ViolinMate · 开发 Agent 指南
 
-适用于整个仓库。以下按 **v0.5.1** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
+适用于整个仓库。以下按 **v0.6.1** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
 
 ## 先理解用户在做什么
 
@@ -19,11 +19,13 @@
 |---|---|---|
 | 启动、切换模式、返回、权限 | [Main](app/src/main/java/org/violinmate/Main.java) | 唯一启动 Activity。持有曲目 ID、播放会话、选段、工具状态；组织曲库、设置、导入结果与生命周期。 |
 | 页面、工具栏、属性、悬浮快改 | [Studio](app/src/main/java/org/violinmate/Studio.java) | `render()` 组装导航、工作区、底栏；`update()` 刷新选音属性和原图定位。复用同一个 `ScoreView`，不要为每个页面另复制曲谱。 |
+| 全屏曲库与批量整理 | [CatalogScreen](app/src/main/java/org/violinmate/CatalogScreen.java) · [CatalogActions](app/src/main/java/org/violinmate/CatalogActions.java) | `Main.catalog()` 离开编辑、停音并保存位置。原生 Dialog 的书架/练习/整理共享筛选与选择；宽屏详情和小屏弹窗共用操作。不要把管理控件挤进主谱面。 |
+| 教材、练习单、预览 | [CatalogStore](app/src/main/java/org/violinmate/CatalogStore.java) · [CatalogArt](app/src/main/java/org/violinmate/CatalogArt.java) | 操作以不变的曲目 ID 为准；封面用 Canvas，预览只读后台解码，不改变练习页当前谱。复制正式谱与原图，不克隆未完成的草稿。 |
 | 音符、节奏、调号、笔迹 | [ScoreData](app/src/main/java/org/violinmate/ScoreData.java) | 时间线与本地编解码；`prepare()` 重算小节、谱位、临时变音和有效连弓。 |
 | 点击、拖动、编辑会话、持久化 | [ScoreView](app/src/main/java/org/violinmate/ScoreView.java) | 光标、选段、命中测试、手写、草稿、撤销重做、滚动及缩放。通过这里的编辑 API 修改数据。 |
 | 谱面排版、绘制、PDF | [ScorePage](app/src/main/java/org/violinmate/ScorePage.java) | 谱面逻辑坐标、按小节换行、音符与标注绘制、分页导出。改几何布局时同时检查命中、笔迹和 PDF。 |
 | 曲库文件、相机、照片 | [LibraryFiles](app/src/main/java/org/violinmate/LibraryFiles.java) · [Capture](app/src/main/java/org/violinmate/Capture.java) · [Photo](app/src/main/java/org/violinmate/Photo.java) | 系统文件选择器、相机授权、采样与方向校正、多页入库、追加和导出。`Capture` 只授予临时相机输出 URI，不暴露曲库目录。 |
-| 识谱与原图对照 | [Scan](app/src/main/java/org/violinmate/Scan.java) · [ProofView](app/src/main/java/org/violinmate/ProofView.java) | 本机检测谱线和实心符头；原图异步读取、按索引高亮、平移缩放与复位。不应把识别不确定的结果当成完整复刻。 |
+| 识谱与原图对照 | [Scan](app/src/main/java/org/violinmate/Scan.java) · [StaffReader](app/src/main/java/org/violinmate/StaffReader.java) · [ProofView](app/src/main/java/org/violinmate/ProofView.java) | 位图降采样与灰度化、倾角修正、局部谱线拟合、符干/符头和节奏估计；原图异步读取、按索引高亮、平移缩放与复位。不应把识别不确定的结果当成完整复刻。 |
 | 乐谱交换 | [MusicXml](app/src/main/java/org/violinmate/MusicXml.java) | MusicXML / MXL 导入、MusicXML 导出；首分谱首声部，复杂内容会简化。与本地存档格式分离。 |
 | 示范、节拍器、试听 | [Player](app/src/main/java/org/violinmate/Player.java) · [Playback](app/src/main/java/org/violinmate/Playback.java) · [SampleBank](app/src/main/java/org/violinmate/SampleBank.java) | 依次负责工作线程与 `AudioTrack`、PCM 时间线与光标提示、采样加载和音高转换。音源与许可见 [SAMPLES.md](SAMPLES.md)。 |
 | 收音、跟练、调音 | [Listener](app/src/main/java/org/violinmate/Listener.java) · [Practice](app/src/main/java/org/violinmate/Practice.java) · [TunerDialog](app/src/main/java/org/violinmate/TunerDialog.java) · [TunerView](app/src/main/java/org/violinmate/TunerView.java) | 分别处理麦克风/YIN、持续音高判定、调音器收放音互斥、刻度与反馈。调音和跟练的阈值不同。 |
@@ -53,7 +55,7 @@
 1. `Main.open(id)` → `ScoreView.load()` → `ScoreData.decode()/prepare()` → `ScorePage.layout()/draw()`。**音符、小节、照片页索引从 0 开始，选段两端均包含**；向用户显示时再加 1。音符索引包含休止，不等于小节号、屏幕行号或原图符头号。
 2. `notes()` 给播放端 `[pitch, ticks]`；`fullNotes()` 的每行是 `[pitch, ticks, bow, finger, slur, position, region]`。`pitch` 为 MIDI，0 为休止；四分音符 12 ticks，全音符 48 ticks；下弓 1、上弓 -1、未设 0；指法 -1 未设，0 为空弦。`slur` 表示连接下一音。**这七列不是完整存档**，本地还保留休止还原音、照片页/符头锚点和笔迹。
 3. `beginSession()` 使用正式谱为基线，只恢复基线相符的草稿。修改经 `commit()/changed()` 更新派生状态、历史和持久化。`endSession(true)` 提交；`false` 恢复原谱。撤销最多 40 步，跨重建保留的历史有体积预算。不要绕过会话直接写正式谱。
-4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。默认四分音符，不自动识别调号、节奏或弓法。`anchorPhotos()` 关联来源，`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
+4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。用 `ProofView.decode()` 解码将入库的 JPEG，`StaffReader` 估计连梁、附点及部分休止；三连音等复杂节奏不可靠，不自动识别调号或弓法。`Scan.suggestedLine()` 按谱距变化建议起始行，用户可逐页重选。`ScoreView.importPhotoNotes()` 接收 `[pitch,ticks,photo,source]`，其中 `source` 是整页识别序号而非选区内偏移。`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
 5. `MusicXML` 不保存手写，PDF 保留渲染后的批注但不含教材照片；二者都不能替代完整备份。
 
 | 存储位置 | 内容与兼容性 |
@@ -62,6 +64,8 @@
 | `violin_score_v1` / `violin_score_drafts_v1` | 按曲目 ID 分别存正式谱和草稿。偏好文件名中的 `v1` 不等于谱面 JSON 版本；当前为 `v:2`，仍需读取旧数组格式。 |
 | `filesDir` / `cacheDir` | 入库原图为 `<id>.jpg`、`<id>-1.jpg` 等；相机临时文件和临时 ZIP 不是曲库。 |
 | `display` / `vm_backup_state_v1` | 设备语言和同步状态，均不属于用户曲谱。账号记录在 `noBackupFilesDir`，由 Android Keystore 的 AES-GCM 密钥保护，不随曲库上传。 |
+
+`library` 另有 `catalogBooks`、`catalogLists` 两个名称 StringSet 和 `catalog:<id>` 扁平 JSON（`book/lists/fav/trash/state/src/number/page/composer/tags/kind/op/tempo`）。一个曲目只属一本教材、可加入多张练习单；默认单内部键 `@default`。旧库缺字段时按需读取，不在启动时改写所有曲谱。回收站是可逆状态，不移除 name/原图，`seed()` 不会复活被移除的示例；曲库全空允许 `Main.id == null`。进度、最近时间与界面状态用设备独立的 `catalog_device`，不能单独触发云上传。`LibraryArchive` 无目录数据时仍可写 `library.v1`，有目录时使用 `library.v2`。两个版本均可读。元数据由严格白名单验证，新增字段必须同步更新归档与测试；恢复已存在的曲谱时本机已有元数据优先，不能因远端 trash 隐藏本机曲目。
 
 新增音符字段时，逐项核对：默认值和旧数据迁移 → `row()` 与本地编解码 → 编辑、撤销与草稿 → 绘制、试听、PDF → MusicXML 是否可表达 → `LibraryArchive` 校验和往返测试。不要原地改变已有列的含义。
 
@@ -98,8 +102,9 @@
 | 改动 | 优先回归（类名对应 [ui-tests](ui-tests) 或 [tests](tests) 下的文件） |
 |---|---|
 | 启动、导航、尺寸、语言 | `ActivityTest`、`StudioTest`、`BilingualStudioTest`、`BilingualExtrasTest`；检查中英文窄屏、手机横屏和 13 英寸级平板。 |
+| 书架、练习单、整理、续练 | `CatalogScreenTest`、`CatalogArtTest`、`ResumeCatalogTest`、`LibraryArchiveTest`；测试空库恢复、跨教材移动、合并去重和旋转。 |
 | 编辑、拖动、升级 | `DragTest`、`EditSessionTest`、`ScoreViewTest`、`UpgradeTest`；检查误触、旋转、撤销、放弃和重开。 |
-| 照片、文件、排谱 | `DocumentsTest`、`ProofViewTest`、`RecognitionTest`、`SheetTest`、`MusicXmlTest`。用 [16 音照片](samples/Etude.png) 和 [四小节 MusicXML](samples/Study.musicxml) 验证。 |
+| 照片、文件、排谱 | `StaffReaderTest`、`DocumentsTest`、`ProofViewTest`、`RecognitionTest`、`SheetTest`、`MusicXmlTest`。用 [16 音照片](samples/Etude.png) 和 [四小节 MusicXML](samples/Study.musicxml) 验证。 |
 | 音频、跟练、调音器 | `PlayerCallbackTest`、`TunerTest`、`PlayerTest`、`PracticeTest`；真机另测延迟、回声、拒绝授权和切后台。 |
 | 云端与更新 | `CloudSyncTest`、`LibraryArchiveTest`、`NextcloudTest`、`UpdatesTest`；检查无账号、HTTP 取消、HTTPS、断网恢复、重复导入和冲突。模拟 WebDAV 不代表真实服务器或设备密钥库已验证。 |
 

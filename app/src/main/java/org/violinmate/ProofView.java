@@ -93,7 +93,7 @@ public final class ProofView extends View {
         });
     }
 
-    private static Bitmap decode(File photo) {
+    static Bitmap decode(File photo) {
         try {
             if (!photo.isFile()) return null;
             // LibraryFiles stores upright JPEGs from Photo.read. Keep their original

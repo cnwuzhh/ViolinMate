@@ -4,6 +4,14 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.view.View;
+import android.widget.Spinner;
+import android.widget.TextView;
+import java.io.FileOutputStream;
+import java.util.List;
 import android.os.Looper;
 import java.io.File;
 import java.lang.reflect.Field;
@@ -44,5 +52,93 @@ public class DocumentsTest {
         files.result(103,new Intent().setData(sample("Study.musicxml")));accept();
         assertEquals(22,v.size());assertEquals(2,v.fifths());assertEquals(0,files.count());
         a.open(key);assertEquals(48,v.size());assertEquals(3,files.count());
+    }
+
+    private static ScoreView score(Main a)throws Exception{
+        Field f=Main.class.getDeclaredField("score");f.setAccessible(true);return (ScoreView)f.get(a);
+    }
+    private static View control(String tag){
+        View view=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView().findViewWithTag(tag);
+        assertNotNull(tag,view);return view;
+    }
+    private static void choose(String tag,int line){
+        Spinner spinner=(Spinner)control(tag);
+        spinner.setSelection(line);Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    private static void turn(String tag){
+        control(tag).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    private static void assertSource(ScoreView v,LibraryFiles files,int page,int start,int from,int length){
+        Bitmap bitmap=ProofView.decode(files.source(page));assertNotNull(bitmap);
+        List<Scan.Head> heads=Scan.locate(bitmap);bitmap.recycle();assertEquals(16,heads.size());
+        assertEquals(start,files.firstNote(page));assertEquals(length,files.noteCount(page));
+        int[][] notes=v.notes();
+        for(int i=0;i<length;i++){
+            Scan.Head h=heads.get(from+i);
+            assertEquals(page,v.photoAt(start+i));assertEquals(from+i,v.sourceAt(start+i));
+            assertArrayEquals(new int[]{h.pitch,h.ticks},notes[start+i]);
+        }
+    }
+    @Test public void chooseDifferentRangesOnEachPageAndAppend()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        Uri sample=sample("Etude.png");ClipData clip=ClipData.newRawUri("page one",sample);clip.addItem(new ClipData.Item(sample));
+        Intent intent=new Intent();intent.setClipData(clip);files.result(102,intent);
+        View preview=control("scanPreview");preview.layout(0,0,400,240);
+        Bitmap screen=Bitmap.createBitmap(400,240,Bitmap.Config.ARGB_8888);preview.draw(new Canvas(screen));
+        int selected=screen.getPixel(10,70);
+        choose("scanFrom",1);preview.draw(new Canvas(screen));assertNotEquals(selected,screen.getPixel(10,70));screen.recycle();
+        turn("scanNext");choose("scanTo",0);turn("scanPrev");
+        assertEquals(1,((Spinner)control("scanFrom")).getSelectedItemPosition());
+        assertTrue(((TextView)control("scanSummary")).getText().toString().contains("16"));
+        accept();assertEquals(16,v.size());assertSource(v,files,0,0,8,8);assertSource(v,files,1,8,0,8);
+        v.edit("upbow");a.finishEdit(true,Studio.PRACTICE);
+        String key=a.id;
+        files.result(107,new Intent().setData(sample));choose("scanFrom",1);accept();
+        assertEquals(24,v.size());assertEquals(-1,v.fullNotes()[0][2]);assertSource(v,files,2,16,8,8);
+        a.finishEdit(true,Studio.PRACTICE);a.open(key);assertSource(v,files,2,16,8,8);
+    }
+    @Test @Config(qualifiers="zh") public void smallerExercisesBeforeStudyAreNotSelectedByDefault()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        Bitmap etude=Photo.read(a.getContentResolver(),sample("Etude.png"));
+        int w=etude.getWidth(),h=etude.getHeight();
+        Bitmap mixed=Bitmap.createBitmap(w,2*h,Bitmap.Config.ARGB_8888);
+        Canvas page=new Canvas(mixed);page.drawColor(Color.WHITE);
+        page.drawBitmap(etude,null,new android.graphics.Rect(0,0,2*w/3,2*h/3),new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+        page.drawBitmap(etude,0,h,null);etude.recycle();
+        File image=File.createTempFile("mixed-test-",".png",a.getCacheDir());
+        try(FileOutputStream out=new FileOutputStream(image)){assertTrue(mixed.compress(Bitmap.CompressFormat.PNG,100,out));}finally{mixed.recycle();}
+        files.result(102,new Intent().setData(Uri.fromFile(image)));
+        assertEquals(2,((Spinner)control("scanFrom")).getSelectedItemPosition());
+        assertEquals(3,((Spinner)control("scanTo")).getSelectedItemPosition());
+        String summary=((TextView)control("scanSummary")).getText().toString();
+        assertTrue(summary,summary.contains("时值")&&summary.contains("候选"));
+        accept();Bitmap saved=ProofView.decode(files.source(0));assertEquals(2*h,saved.getHeight());
+        List<Scan.Head> heads=Scan.locate(saved);saved.recycle();
+        assertEquals(2,heads.get(v.sourceAt(0)).line);assertEquals(heads.size()-1,v.sourceAt(v.size()-1));
+        assertEquals(16,v.size());assertEquals(16,files.noteCount(0));
+    }
+    @Test public void scanRowsKeepRestsTicksInkAndOldAnchors()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        ScoreData old=new ScoreData();ScoreData.Note note=new ScoreData.Note(68);note.photo=0;note.source=22;note.bow=-1;note.finger=2;
+        old.notes.add(note);old.meter(3,8,-1);ScoreData.Stroke ink=new ScoreData.Stroke(0);ink.add(2,5);old.ink.add(ink);
+        a.getSharedPreferences("violin_score_v1",0).edit().putString("test-ink",old.encode()).apply();v.load("test-ink",null);
+        v.importPhotoNotes("test-ink",true,new int[][]{{0,6,1,5},{67,24,1,6},{69,3,2,0}});
+        v.load("test-ink",null);assertEquals(3,v.beats());assertEquals(8,v.unit());assertEquals(-1,v.fifths());
+        assertEquals(-1,v.fullNotes()[0][2]);assertEquals(2,v.fullNotes()[0][3]);assertEquals(22,v.sourceAt(0));
+        assertArrayEquals(new int[]{0,6},v.notes()[1]);assertArrayEquals(new int[]{67,24},v.notes()[2]);assertArrayEquals(new int[]{69,3},v.notes()[3]);
+        assertEquals(1,v.photoAt(1));assertEquals(5,v.sourceAt(1));assertEquals(2,v.photoAt(3));assertEquals(0,v.sourceAt(3));
+        ScoreData restored=ScoreData.decode(a.getSharedPreferences("violin_score_v1",0).getString("test-ink",null));
+        assertEquals(1,restored.ink.size());assertEquals(0,restored.ink.get(0).anchor);assertEquals(ink.xy,restored.ink.get(0).xy);
+    }
+    @Test @Config(qualifiers="en") public void emptyPageCanBeSavedForManualEntry()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        File image=File.createTempFile("empty-test-",".jpg",a.getCacheDir());Bitmap white=Bitmap.createBitmap(240,120,Bitmap.Config.ARGB_8888);white.eraseColor(Color.WHITE);
+        try(FileOutputStream out=new FileOutputStream(image)){assertTrue(white.compress(Bitmap.CompressFormat.JPEG,90,out));}finally{white.recycle();}
+        files.result(102,new Intent().setData(Uri.fromFile(image)));
+        String text=((TextView)control("scanSummary")).getText().toString();assertTrue(text,text.contains("manually"));
+        accept();assertEquals(1,files.count());assertEquals(0,files.noteCount(0));assertEquals(-1,files.firstNote(0));assertEquals(-1,v.photoAt(0));
     }
 }

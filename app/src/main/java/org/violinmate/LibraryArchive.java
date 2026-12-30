@@ -3,6 +3,8 @@ package org.violinmate;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.BitmapFactory;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -18,7 +20,9 @@ import java.util.*;
 import java.util.zip.*;
 
 /** Offline, additive backup. Run on a worker with normal library writes suspended.
- * ZIP v1 has one bounded, length-prefixed UTF-8 index and ordinal image entries.
+ * Both ZIP formats use one bounded UTF-8 index and ordinal image entries. V2
+ * adds two sorted sets before the song count and one catalog string per song.
+ * The journal and the score fingerprint deliberately remain independent of v2.
  * Neither archive paths nor remote file names are ever used as extraction targets.
  */
 final class LibraryArchive {
@@ -31,7 +35,9 @@ final class LibraryArchive {
     private static final int MAGIC=0x564d4101, MIB=1024*1024;
     private static final int MAX_INDEX=12*MIB, MAX_IMAGE=16*MIB, MAX_TOTAL=512*MIB;
     private static final int MAX_SONGS=4096,MAX_PAGES=8192;
-    private static final String INDEX="library.v1", TOKEN="archive:committed";
+    private static final String INDEX="library.v1", INDEX2="library.v2", TOKEN="archive:committed";
+    private static final int MAGIC2=0x564d4102, MAX_NAMES=512, MAX_NAME=64, MAX_META=256*1024, MAX_CATALOG=4*MIB;
+    private static final String BOOKS="catalogBooks", LISTS="catalogLists", CATALOG="catalog:", DEFAULT="@default";
     private static final String[] SETTINGS={"tempo","hz","pre","division","step","violin","click","serial","last"};
     private static final int[] MIN={30,440,0,1,0}, MAX={240,443,2,4,10};
     private static IOException bad(){return new IOException(Lang.tr("备份格式不支持或数据损坏","Unsupported or damaged backup"));}
@@ -52,13 +58,76 @@ final class LibraryArchive {
         for(int i=0;i<s.length();i++){char c=s.charAt(i);check(c>=32||c=='\n'||c=='\r'||c=='\t');check(c!=0xfffe&&c!=0xffff);}
         return s;
     }
+    private static String label(String value,int max,boolean empty)throws IOException{
+        bound(value.length(),max);check(empty||!value.trim().isEmpty());
+        for(int i=0;i<value.length();i++){
+            char c=value.charAt(i);check(!Character.isISOControl(c)&&c!=0xfffe&&c!=0xffff);
+            if(Character.isHighSurrogate(c))check(++i<value.length()&&Character.isLowSurrogate(value.charAt(i)));
+            else check(!Character.isLowSurrogate(c));
+        }
+        return value;
+    }
+    private static String field(JsonReader in,int max)throws IOException{
+        check(in.peek()==JsonToken.STRING);return label(in.nextString(),max,true);
+    }
+    private static String groupName(String value)throws IOException{
+        check(!value.startsWith("@"));return label(value,MAX_NAME,false);
+    }
+    // Parse only the allowed flat schema. JSONObject alone accepts duplicate
+    // keys, comments, coerced values and trailing data in Android's parser.
+    private static String metadata(String raw,boolean protectVisible,Book references)throws IOException{
+        bound(raw.length(),MAX_META);bound(raw.getBytes(StandardCharsets.UTF_8).length,MAX_META);
+        try(JsonReader in=new JsonReader(new StringReader(raw))){
+            JSONObject result=new JSONObject();in.beginObject();
+            while(in.hasNext()){
+                String key=in.nextName();check(!result.has(key));
+                switch(key){
+                    case "book":{
+                        String name=field(in,MAX_NAME);
+                        if(!name.isEmpty()){
+                            groupName(name);
+                            if(references!=null&&!references.books.contains(name))references.addName(references.books,name);
+                        }
+                        result.put(key,name);break;
+                    }
+                    case "composer":case "tags":case "kind":case "op":result.put(key,field(in,256));break;
+                    case "lists":{
+                        in.beginArray();Set<String> names=new LinkedHashSet<>();
+                        while(in.hasNext()){
+                            String name=field(in,MAX_NAME);check(names.add(name));
+                            if(!DEFAULT.equals(name)){
+                                groupName(name);
+                                if(references!=null&&!references.lists.contains(name))references.addName(references.lists,name);
+                            }
+                            bound(names.size(),MAX_NAMES+1);
+                        }
+                        in.endArray();check(names.size()<=MAX_NAMES||names.contains(DEFAULT));
+                        result.put(key,new JSONArray(names));break;
+                    }
+                    case "fav":case "trash":{
+                        check(in.peek()==JsonToken.BOOLEAN);boolean flag=in.nextBoolean();
+                        result.put(key,flag&&!(protectVisible&&key.equals("trash")));break;
+                    }
+                    case "state":case "src":case "number":case "page":case "tempo":{
+                        check(in.peek()==JsonToken.NUMBER);String number=in.nextString();
+                        check(number.matches("0|[1-9][0-9]{0,5}"));
+                        int max=key.equals("state")?4:key.equals("src")?3:key.equals("tempo")?400:999999;
+                        result.put(key,bound(Integer.parseInt(number),max));break;
+                    }
+                    default:throw bad();
+                }
+            }
+            in.endObject();check(in.peek()==JsonToken.END_DOCUMENT);
+            String clean=result.toString();bound(clean.getBytes(StandardCharsets.UTF_8).length,MAX_META);return clean;
+        }catch(JSONException|IllegalStateException e){throw bad();}
+    }
     private static final class Page {
         int start,size,number;
         byte[] digest;
         File file;
     }
     private static final class Song {
-        String key,title,score,draft;
+        String key,title,score,draft,catalog="";
         int grade;
         final List<Page> pages=new ArrayList<>();
         // Distinguish intentional variations (title, grade, draft, annotations, original
@@ -86,11 +155,35 @@ final class LibraryArchive {
         long created=System.currentTimeMillis();int photos;
         final List<Song> songs=new ArrayList<>();
         final Map<String,String> prefs=new TreeMap<>();
+        final Set<String> books=new TreeSet<>(),lists=new TreeSet<>();
+        int catalogBytes;
+        void charge(String value)throws IOException{
+            catalogBytes=bound(catalogBytes+value.getBytes(StandardCharsets.UTF_8).length,MAX_CATALOG);
+        }
+        void addName(Set<String> names,String name)throws IOException{
+            check(names.add(groupName(name)));bound(names.size(),MAX_NAMES);charge(name);
+        }
+        void readNames(DataInputStream in,Set<String> names)throws IOException{
+            int count=bound(in.readInt(),MAX_NAMES);
+            for(int i=0;i<count;i++)addName(names,text(in,MAX_NAME*4));
+        }
+        // A foreign snapshot may reference a group absent from its directory.
+        // Reconstruct it on decode without changing local revision semantics.
+        void setCatalog(Song song,String raw,boolean importing)throws IOException{
+            song.catalog=metadata(raw,false,importing?this:null);charge(song.catalog);
+        }
+        boolean hasCatalog(){return catalogBytes!=0;}
         Info info(){return new Info(songs.size(),photos,created);}
         void encode(DataOutputStream out)throws IOException{
-            out.writeInt(MAGIC);out.writeLong(created);out.writeInt(prefs.size());
+            boolean extended=hasCatalog();
+            out.writeInt(extended?MAGIC2:MAGIC);out.writeLong(created);out.writeInt(prefs.size());
             for(Map.Entry<String,String> e:prefs.entrySet()){text(out,e.getKey());text(out,e.getValue());}
-            out.writeInt(songs.size());for(Song s:songs){text(out,s.key);s.encode(out,s.score);}
+            if(extended)for(Set<String> names:Arrays.asList(books,lists)){
+                out.writeInt(names.size());for(String name:names)text(out,name);
+            }
+            out.writeInt(songs.size());for(Song s:songs){
+                text(out,s.key);s.encode(out,s.score);if(extended)text(out,s.catalog);
+            }
         }
     }
     private static final class Store {
@@ -108,6 +201,8 @@ final class LibraryArchive {
     private static Book snapshot(Store db,boolean strict)throws IOException{
         Book book=new Book();Map<String,?> lib=db.library.getAll();
         for(String k:SETTINGS)if(lib.containsKey(k))book.prefs.put(k,String.valueOf(lib.get(k)));
+        for(String name:db.library.getStringSet(BOOKS,Collections.emptySet()))book.addName(book.books,name);
+        for(String name:db.library.getStringSet(LISTS,Collections.emptySet()))book.addName(book.lists,name);
         long bytes=0;
         for(String key:new TreeSet<>(lib.keySet()))if(key.startsWith("name:")){
             Song s=new Song();s.key=key.substring(5);id(s.key);s.title=(String)lib.get(key);
@@ -124,9 +219,12 @@ final class LibraryArchive {
                 s.pages.add(p);
             }
             if(!complete){if(strict)throw new IOException(Lang.tr("本地曲谱或原图缺失，未生成备份","A local score or photo is missing; no backup created"));continue;}
+            if(lib.containsKey(CATALOG+s.key))book.setCatalog(s,(String)lib.get(CATALOG+s.key),false);
             book.songs.add(s);bound(book.songs.size(),MAX_SONGS);
         }
-        if(!lib.containsKey("name:"+book.prefs.get("last")))book.prefs.remove("last");
+        // Preserve the historical last pointer only for a legacy v1 snapshot.
+        // Catalog recency, per-device cursors and other library keys stay local.
+        if(book.hasCatalog()||!lib.containsKey("name:"+book.prefs.get("last")))book.prefs.remove("last");
         return book;
     }
     /** Local dirty check, not an integrity check. No image decoding or hashing here. */
@@ -168,7 +266,7 @@ final class LibraryArchive {
                 for(Song s:b.songs)for(Page p:s.pages){
                     zip.putNextEntry(new ZipEntry(photoName(p.number)));p.digest=localImage(p,zip);zip.closeEntry();
                 }
-                zip.putNextEntry(new ZipEntry(INDEX));DataOutputStream data=new DataOutputStream(new Budget(zip,MAX_INDEX));
+                zip.putNextEntry(new ZipEntry(b.hasCatalog()?INDEX2:INDEX));DataOutputStream data=new DataOutputStream(new Budget(zip,MAX_INDEX));
                 b.encode(data);data.flush();zip.closeEntry();zip.finish();zip.flush();fos.getFD().sync();
             }
             // Never replace a previous known-good backup with an unreadable one.
@@ -226,11 +324,14 @@ final class LibraryArchive {
         else if(key.equals("serial"))bound(Integer.parseInt(value),1000000000);
         else check("true".equals(value)||"false".equals(value));
     }
-    private static Book decode(DataInputStream in)throws IOException,JSONException{
-        check(in.readInt()==MAGIC);Book b=new Book();b.created=in.readLong();check(b.created>0);
+    private static Book decode(DataInputStream in,boolean extended)throws IOException,JSONException{
+        check(in.readInt()==(extended?MAGIC2:MAGIC));Book b=new Book();b.created=in.readLong();check(b.created>0);
         int settings=bound(in.readInt(),SETTINGS.length);
         for(int i=0;i<settings;i++){
             String key=text(in,32),value=text(in,128);validatePreference(key,value);check(b.prefs.put(key,value)==null);
+        }
+        if(extended){
+            check(!b.prefs.containsKey("last"));b.readNames(in,b.books);b.readNames(in,b.lists);
         }
         Set<String> ids=new HashSet<>();int songs=bound(in.readInt(),MAX_SONGS);
         for(int i=0;i<songs;i++){
@@ -240,6 +341,9 @@ final class LibraryArchive {
             for(int j=0;j<photos;j++){
                 Page p=new Page();p.start=in.readInt();p.size=in.readInt();check(p.start>=-1&&p.start<=4096&&p.size>=-1&&p.size<=4096);
                 p.digest=new byte[32];in.readFully(p.digest);p.number=b.photos++;s.pages.add(p);
+            }
+            if(extended){
+                String raw=text(in,MAX_META);if(!raw.isEmpty())b.setCatalog(s,raw,true);
             }
             b.songs.add(s);
         }
@@ -251,13 +355,14 @@ final class LibraryArchive {
             ZipEntry e=entries.nextElement();String k=e.getName();check(seen.add(k)&&!e.isDirectory());
             check(e.getMethod()==ZipEntry.DEFLATED||e.getMethod()==ZipEntry.STORED);
             check(e.getSize()>0&&e.getCompressedSize()>0&&e.getCrc()>=0);
-            if(INDEX.equals(k)){if(e.getSize()>MAX_INDEX)throw limit();}
+            if(INDEX.equals(k)||INDEX2.equals(k)){if(e.getSize()>MAX_INDEX)throw limit();}
             else{
                 check(k.matches("photos/[0-9]{1,4}\\.jpg"));
                 if(e.getSize()>MAX_IMAGE||(total+=e.getSize())>MAX_TOTAL)throw limit();
             }
         }
-        ZipEntry index=zip.getEntry(INDEX);check(index!=null);Book book;
+        boolean extended=seen.contains(INDEX2);check(extended!=seen.contains(INDEX));
+        ZipEntry index=zip.getEntry(extended?INDEX2:INDEX);check(index!=null);Book book;
         CRC32 crc=new CRC32();
         try(InputStream stream=zip.getInputStream(index)){
             InputStream limited=new FilterInputStream(stream){
@@ -267,7 +372,7 @@ final class LibraryArchive {
                     if(n>0&&(left-=n)<0)throw limit();if(n<0)check(left==0);return n;
                 }
             };
-            book=decode(new DataInputStream(new CheckedInputStream(new BufferedInputStream(limited),crc)));
+            book=decode(new DataInputStream(new CheckedInputStream(new BufferedInputStream(limited),crc)),extended);
         }
         check(crc.getValue()==index.getCrc()&&book.photos+1==count);
         for(Song s:book.songs)for(Page p:s.pages){
@@ -306,23 +411,40 @@ final class LibraryArchive {
         }
         return true;
     }
+    private static void mergeNames(Plan plan,Book local,String key,Set<String> names,Set<String> incoming)throws IOException{
+        int before=names.size();
+        for(String name:incoming)if(!names.contains(name))local.addName(names,name);
+        if(names.size()!=before)plan.publish.put(key,names);
+    }
+    private static void mergeCatalog(Plan plan,Book local,Store db,String id,Song s)throws IOException{
+        String key=CATALOG+id;
+        if(s.catalog.isEmpty()||db.library.contains(key)||plan.publish.containsKey(key))return;
+        // A remote recycle-bin entry may seed descriptors on an existing score,
+        // but cannot silently remove that score from the visible local library.
+        String value=db.library.contains("name:"+id)?metadata(s.catalog,true,null):s.catalog;
+        local.charge(value);plan.publish.put(key,value);
+    }
     private static Plan plan(Store db,Book incoming)throws IOException{
         Plan plan=new Plan();Map<String,String> existing=new HashMap<>();
         Set<String> ids=new HashSet<>(),paths=new HashSet<>();
         for(String k:db.library.getAll().keySet()){
             String[] fields=k.split(":",3);
-            if(fields.length>1&&Arrays.asList("name","grade","photos","pageStart","pageSize").contains(fields[0]))ids.add(fields[1]);
+            if(fields.length>1&&Arrays.asList("name","grade","photos","pageStart","pageSize","catalog").contains(fields[0]))ids.add(fields[1]);
         }
-        for(Song local:snapshot(db,false).songs){
+        Book current=snapshot(db,false);
+        mergeNames(plan,current,BOOKS,current.books,incoming.books);
+        mergeNames(plan,current,LISTS,current.lists,incoming.lists);
+        for(Song local:current.songs){
             for(Page p:local.pages)p.digest=localImage(p,SINK);
             existing.put(local.fingerprint(),local.key);
         }
         for(Song s:incoming.songs){
             String fingerprint=s.fingerprint(),match=existing.get(fingerprint);
-            if(match!=null){plan.redirect.put(s.key,match);continue;}
+            if(match!=null){mergeCatalog(plan,current,db,match,s);plan.redirect.put(s.key,match);continue;}
             String id=s.key;
             while(!available(db,ids,paths,id,s.pages.size()))id=UUID.randomUUID().toString();
             ids.add(id);existing.put(fingerprint,id);plan.redirect.put(s.key,id);
+            mergeCatalog(plan,current,db,id,s);
             plan.publish.put("name:"+id,s.title);plan.publish.put("grade:"+id,s.grade);plan.publish.put("photos:"+id,s.pages.size());
             for(int j=0;j<s.pages.size();j++){
                 Page p=s.pages.get(j);p.file=db.image(id,j);paths.add(p.file.getName());
@@ -347,10 +469,12 @@ final class LibraryArchive {
     private static void commit(SharedPreferences.Editor editor)throws IOException{
         if(!editor.commit())throw new IOException(Lang.tr("曲库写入失败，请检查剩余空间","Library write failed; check available storage"));
     }
+    @SuppressWarnings("unchecked") // SharedPreferences sets are always Set<String>.
     private static void put(SharedPreferences.Editor e,String key,Object value){
         if(value==null)e.remove(key);
         else if(value instanceof Boolean)e.putBoolean(key,(Boolean)value);
         else if(value instanceof Integer)e.putInt(key,(Integer)value);
+        else if(value instanceof Set)e.putStringSet(key,new HashSet<>((Set<String>)value));
         else e.putString(key,(String)value);
     }
     private static void journal(Store db,Plan plan)throws IOException{

@@ -169,4 +169,125 @@ public class LibraryArchiveTest {
         Files.write(target.image("m",1).toPath(),ONE);assertEquals(1,LibraryArchive.restore(target,zip));
         assertArrayEquals(ONE,Files.readAllBytes(target.image("m",1).toPath()));assertFalse(target.prefs(SCORE).contains("m"));
     }
+
+    private static final String CAT="catalog:m",BOOKS="catalogBooks",LISTS="catalogLists";
+    private static Set<String> names(String... values){return new HashSet<>(Arrays.asList(values));}
+    private static String repeat(int n){char[] chars=new char[n];Arrays.fill(chars,'x');return new String(chars);}
+    private static String catalog(boolean trash)throws Exception{
+        return new JSONObject().put("book","沃尔法特").put("lists",new JSONArray().put("@default").put("星期二"))
+                .put("fav",true).put("trash",trash).put("state",4).put("src",3).put("number",999999).put("page",1)
+                .put("composer","Franz Wohlfahrt").put("tags","快弓、跳弓").put("kind","练习曲").put("op","Op. 45")
+                .put("tempo",400).toString();
+    }
+    private void populate(boolean trash)throws Exception{
+        source.prefs(LIB).edit().putStringSet(BOOKS,names("未录入","沃尔法特")).putStringSet(LISTS,names("空单","星期二"))
+                .putString(CAT,catalog(trash)).putString("catalogRecent","device-only").putLong("recent:m",123L).commit();
+        LibraryArchive.write(source,zip);
+    }
+    @Test public void catalogRoundTripMergesNamesKeepsTrashAndExcludesRecent()throws Exception{
+        populate(true);target.prefs(LIB).edit().putStringSet(BOOKS,names("自己的书")).putStringSet(LISTS,names("空单","星期六")).commit();
+        try(ZipFile z=new ZipFile(zip)){
+            assertNull(z.getEntry("library.v1"));ZipEntry e=z.getEntry("library.v2");assertNotNull(e);
+            byte[] data=new byte[(int)e.getSize()];try(DataInputStream in=new DataInputStream(z.getInputStream(e))){in.readFully(data);}
+            String index=new String(data,StandardCharsets.UTF_8);assertFalse(index.contains("device-only"));assertFalse(index.contains("recent:m"));assertFalse(index.contains("last"));
+        }
+        assertEquals(1,LibraryArchive.inspect(target,zip).songs);assertEquals(1,LibraryArchive.restore(target,zip));
+        SharedPreferences db=target.prefs(LIB);
+        assertEquals(catalog(true),db.getString(CAT,null));assertFalse(db.contains("last"));assertFalse(db.contains("catalogRecent"));
+        assertEquals(names("自己的书","沃尔法特","未录入"),db.getStringSet(BOOKS,null));
+        assertEquals(names("空单","星期二","星期六"),db.getStringSet(LISTS,null));
+        Map<String,?> before=db.getAll();assertEquals(0,LibraryArchive.restore(target,zip));assertEquals(before,db.getAll());
+    }
+    @Test public void matchingScoreAcrossIdsFillsOnlyMissingCatalogAndNeverHidesIt()throws Exception{
+        populate(true);target.song("original",69);assertEquals(0,LibraryArchive.restore(target,zip));
+        SharedPreferences db=target.prefs(LIB);assertEquals(catalog(false),db.getString("catalog:original",null));
+        assertFalse(db.contains(CAT));assertFalse(db.contains("name:m"));assertEquals(2,target.dir.list().length);
+        for(String local:new String[]{"{}","{\"fav\":false}",catalog(true)}){
+            db.edit().putString("catalog:original",local).commit();assertEquals(0,LibraryArchive.restore(target,zip));
+            assertEquals(local,db.getString("catalog:original",null));
+        }
+    }
+    @Test public void conflictRemapsCatalogAndReservesOrphanMetadata()throws Exception{
+        populate(true);target.song("m",65);target.prefs(LIB).edit().putString(CAT,"{}").commit();
+        for(Device d:new Device[]{target,new Device()}){
+            d.prefs(LIB).edit().putString(CAT,"{}").commit();assertEquals(1,LibraryArchive.restore(d,zip));
+            assertEquals("{}",d.prefs(LIB).getString(CAT,null));
+            Set<String> copies=new HashSet<>(d.prefs(SCORE).getAll().keySet());copies.remove("m");assertEquals(1,copies.size());
+            assertEquals(catalog(true),d.prefs(LIB).getString("catalog:"+copies.iterator().next(),null));
+            assertEquals(0,LibraryArchive.restore(d,zip));
+        }
+    }
+    @Test public void legacyFormatRemainsReadableAndMetadataOnlyRestoreIsAdditive()throws Exception{
+        try(ZipFile z=new ZipFile(zip);DataInputStream in=new DataInputStream(z.getInputStream(z.getEntry("library.v1")))){
+            assertEquals(0x564d4101,in.readInt());assertNull(z.getEntry("library.v2"));
+        }
+        assertEquals(1,LibraryArchive.restore(target,zip));assertFalse(target.prefs(LIB).contains(CAT));
+        Device empty=new Device();empty.prefs(LIB).edit().putStringSet(BOOKS,names("第一册")).putStringSet(LISTS,names("下周")).commit();
+        LibraryArchive.write(empty,zip);assertEquals(0,LibraryArchive.inspect(target,zip).songs);assertEquals(0,LibraryArchive.restore(target,zip));
+        assertEquals(names("第一册"),target.prefs(LIB).getStringSet(BOOKS,null));assertEquals(names("下周"),target.prefs(LIB).getStringSet(LISTS,null));
+        source.prefs(LIB).edit().putString(CAT,"{}").commit();LibraryArchive.write(source,zip);
+        assertEquals(0,LibraryArchive.restore(target,zip));assertEquals("{}",target.prefs(LIB).getString(CAT,null));
+    }
+    @Test public void revisionTracksMetadataAndNamesButNotSetOrderOrDeviceRecency()throws Exception{
+        SharedPreferences db=source.prefs(LIB);String rev=LibraryArchive.revision(source);
+        db.edit().putStringSet(BOOKS,names("b","a")).commit();String next=LibraryArchive.revision(source);assertNotEquals(rev,next);rev=next;
+        db.edit().putStringSet(LISTS,names("a")).commit();next=LibraryArchive.revision(source);assertNotEquals(rev,next);rev=next;
+        db.edit().putString(CAT,catalog(false)).commit();next=LibraryArchive.revision(source);assertNotEquals(rev,next);rev=next;
+        db.edit().putString(CAT,catalog(true)).commit();next=LibraryArchive.revision(source);assertNotEquals(rev,next);
+        db.edit().putStringSet(BOOKS,new LinkedHashSet<>(Arrays.asList("a","b"))).putString("catalogRecent","recent")
+                .putLong("recent:m",999).remove("last").commit();assertEquals(next,LibraryArchive.revision(source));
+    }
+    @Test public void rollbackRestoresOriginalSetsAndMissingCatalogEvenAfterPublishFailure()throws Exception{
+        populate(true);target.song("original",69);target.prefs(LIB).edit().putStringSet(BOOKS,names("local")).commit();
+        Map<String,?> before=target.prefs(LIB).getAll();target.failCommit=LIB;
+        assertThrows(IOException.class,()->LibraryArchive.restore(target,zip));assertEquals(before,target.prefs(LIB).getAll());
+        assertEquals(2,target.dir.list().length);assertEquals(0,LibraryArchive.restore(target,zip));
+        assertEquals(catalog(false),target.prefs(LIB).getString("catalog:original",null));
+    }
+    private static void utf(DataOutputStream out,String value)throws IOException{
+        byte[] bytes=value.getBytes(StandardCharsets.UTF_8);out.writeInt(bytes.length);out.write(bytes);
+    }
+    // Construct foreign indexes independently of the production encoder. CRC is valid.
+    private void foreign(String entry,int magic,String meta,String... lists)throws IOException{
+        try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(zip))){
+            z.putNextEntry(new ZipEntry(entry));DataOutputStream out=new DataOutputStream(z);
+            out.writeInt(magic);out.writeLong(12345);out.writeInt(0);
+            if(magic==0x564d4102){out.writeInt(0);out.writeInt(lists.length);for(String name:lists)utf(out,name);}
+            out.writeInt(1);utf(out,"remote");utf(out,"etude");out.writeInt(3);utf(out,"[[62,1,1,0,true]]");utf(out,"");out.writeInt(0);
+            if(meta!=null)utf(out,meta);z.closeEntry();
+        }
+    }
+    @Test public void malformedAndUntrustedCatalogPayloadsCannotPublish()throws Exception{
+        for(String meta:new String[]{"[]","null","{}{}","{\"state\":5}","{\"state\":1.0}","{\"src\":4}","{\"src\":-1}",
+                "{\"number\":1000000}","{\"page\":-1}","{\"tempo\":401}","{\"tempo\":\"90\"}","{\"fav\":1}",
+                "{\"trash\":\"false\"}","{\"fav\":true,\"fav\":false}","{\"catalogRecent\":\"leak\"}","{\"lists\":[1]}",
+                "{\"lists\":[\"b\",\"b\"]}","{\"lists\":[\"\"]}","{\"lists\":{}}","{\"book\":null}","{\"book\":\"ab\\u0000\"}",
+                "{\"book\":\""+repeat(65)+"\"}","{\"tags\":\""+repeat(257)+"\"}",repeat(256*1024+1)}){
+            foreign("library.v2",0x564d4102,meta);reject();
+        }
+        for(String name:new String[]{"@default"," ",repeat(65),"A\nB"}){foreign("library.v2",0x564d4102,"{}",name);reject();}
+        foreign("library.v2",0x564d4102,"{}","L","L");reject();
+        foreign("library.v2",0x564d4101,null);reject();foreign("library.v1",0x564d4102,"{}");reject();
+        foreign("library.v1",0x564d4101,"{}");reject();foreign("library.v1",0x564d4101,null);
+        assertEquals(1,LibraryArchive.restore(target,zip));
+    }
+    @Test public void missingDirectoryEntriesAreRecoveredButNotDefaultOrOrphans()throws Exception{
+        source.prefs(LIB).edit().putString(CAT,catalog(false)).putString("catalog:orphan","{\"book\":\"missing\"}").commit();
+        LibraryArchive.write(source,zip);assertEquals(1,LibraryArchive.restore(target,zip));
+        assertEquals(names("沃尔法特"),target.prefs(LIB).getStringSet(BOOKS,null));
+        assertEquals(names("星期二"),target.prefs(LIB).getStringSet(LISTS,null));
+        assertFalse(target.prefs(LIB).contains("catalog:orphan"));
+    }
+    @Test public void catalogBoundariesAndMergeOverflowAreAtomic()throws Exception{
+        Set<String> all=new HashSet<>();for(int i=0;i<512;i++)all.add("list"+i);
+        JSONArray array=new JSONArray(all).put("@default");String meta=new JSONObject().put("lists",array).put("book",repeat(64))
+                .put("tags",repeat(256)).put("tempo",0).put("page",999999).toString();
+        source.prefs(LIB).edit().putStringSet(LISTS,all).putString(CAT,meta).commit();LibraryArchive.write(source,zip);
+        assertEquals(1,LibraryArchive.inspect(target,zip).songs);byte[] valid=Files.readAllBytes(zip.toPath());
+        target.prefs(LIB).edit().putStringSet(LISTS,names("new")).commit();
+        assertThrows(IOException.class,()->LibraryArchive.restore(target,zip));assertEquals(names("new"),target.prefs(LIB).getStringSet(LISTS,null));
+        assertTrue(target.prefs(SCORE).getAll().isEmpty());assertEquals(0,target.dir.list().length);
+        source.prefs(LIB).edit().putString(CAT,new JSONObject().put("lists",array.put("extra")).toString()).commit();
+        assertThrows(IOException.class,()->LibraryArchive.write(source,zip));assertArrayEquals(valid,Files.readAllBytes(zip.toPath()));
+    }
 }

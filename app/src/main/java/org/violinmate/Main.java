@@ -15,7 +15,9 @@ public class Main extends Activity {
     private final Player audio=new Player();
     private final Listener mic=new Listener();
     private final Practice practice=new Practice();
-    private SharedPreferences library;
+    private SharedPreferences library,device;
+    private View emptyLibrary;
+    private boolean draftPending,proofPending;
     private ScoreView score;
     LibraryFiles files;
     TextView status;
@@ -66,6 +68,7 @@ public class Main extends Activity {
         super.onCreate(state);
         Lang.init(this);
         library=getSharedPreferences("library",0);
+        device=getSharedPreferences("catalog_device",0);
         bpm=library.getInt("tempo",80);reference=library.getInt("hz",440);
         preBars=library.getInt("pre",0);division=library.getInt("division",1);speedStep=library.getInt("step",0);
         violin=library.getBoolean("violin",true);click=library.getBoolean("click",false);
@@ -93,8 +96,14 @@ public class Main extends Activity {
         score.longNote=()->{if(!running&&!full&&screen==PRACTICE)quickEdit();};
         score.blankTap=()->{if(quick)endQuick();else if(full)fullscreen(false);};
         score.afterPitch=()->{ui.update();preview();};
-        seed();seedEtude();open(library.getString("last","rieding"));
-        if(state!=null&&id.equals(state.getString("id"))){
+        files.restoreImport(state);
+        seed();seedEtude();
+        boolean catalogOpen=state!=null&&CatalogScreen.wasOpen(state);
+        String last=state==null?library.getString("last","rieding"):state.getString("id");
+        if(!available(last))last=firstAvailable();
+        // Rebinding after rotation, restore or a locale change is not a new visit.
+        loadScore(last,true,false);
+        if(state!=null&&id!=null&&id.equals(state.getString("id"))){
             requested=state.getInt("requested");loop=state.getBoolean("loop");
             int cursor=state.getInt("cursor");score.select(cursor);
             start=state.getInt("start",-1);end=state.getInt("end",-1);
@@ -107,11 +116,10 @@ public class Main extends Activity {
             full=state.getBoolean("full")&&!editing();fold=state.getBoolean("fold");
             if(state.getBoolean("writing")&&screen==EDIT)write(true);
             refresh();
-        }else if(score.hasDraft()){
-            new AlertDialog.Builder(this).setTitle(tr("上次编谱尚未完成","Unfinished score")).setMessage(tr("继续编辑可恢复草稿；放弃只移除草稿，不改变原谱。","Resume your draft or discard it. The saved score will not change."))
-                .setPositiveButton(tr("继续编辑","Keep editing"),(d,i)->navigate(EDIT)).setNegativeButton(tr("放弃草稿","Discard draft"),(d,i)->{score.beginSession();score.endSession(false);refresh();}).show();
-        }
+            if(!catalogOpen&&state.getBoolean("draftPending"))offerDraft(state.getBoolean("proofPending"));
+        }else if(!catalogOpen&&id!=null)offerDraft(false);
         CloudSync.watch(this);
+        CatalogScreen.restore(this,state);
     }
     private void immersive(){
         Window w=getWindow();
@@ -152,7 +160,9 @@ public class Main extends Activity {
     }
     void leaveEdit(){leave(()->{});}
     void finishEdit(boolean save,int next){
-        audio.stop();write(false);score.endSession(save);screen=PRACTICE;fold=false;score.focus(-1,-1);
+        audio.stop();write(false);score.endSession(save);
+        if(save&&screen==PROOF&&id!=null)CatalogStore.finishProof(this,id);
+        screen=PRACTICE;fold=false;score.focus(-1,-1);
         start=score.rangeStart();end=score.rangeEnd();refresh();
         if(next!=PRACTICE)navigate(next);
     }
@@ -248,7 +258,7 @@ public class Main extends Activity {
     }
     String rawTitle(){return library.getString("name:"+id,"未命名");}
     String displayTitle(){return displayTitle(id);}
-    private String displayTitle(String key){
+    String displayTitle(String key){
         String title=library.getString("name:"+key,null);
         if(title==null)return tr("未命名","Untitled");
         boolean builtIn=("scale".equals(key)&&SCALE_TITLE.equals(title))
@@ -256,24 +266,83 @@ public class Main extends Activity {
                 ||("study03".equals(key)&&STUDY_TITLE.equals(title));
         return builtIn?Lang.title(title):title;
     }
-    private String name(String key){
-        int g=library.getInt("grade:"+key,0);
-        return (g==0?"":tr(g+" 级","Grade "+g)+"   ·   ")+displayTitle(key);
+    private boolean available(String key){
+        return key!=null&&library.contains("name:"+key)&&!CatalogStore.trashed(this,key);
     }
-    void open(String key){
-        stop();endQuick();screen=PRACTICE;full=fold=false;id=key;library.edit().putString("last",id).apply();write(false);score.load(id,null);
-        files.show(0,false);resetSelection();
-
+    private String firstAvailable(){
+        ArrayList<String> ids=new ArrayList<>();
+        for(String k:library.getAll().keySet())if(k.startsWith("name:")&&available(k.substring(5)))ids.add(k.substring(5));
+        ids.sort(Comparator.comparingInt((String key)->library.getInt("grade:"+key,0))
+                .thenComparing(this::displayTitle).thenComparing(Comparator.naturalOrder()));
+        return ids.isEmpty()?null:ids.get(0);
+    }
+    void saveProgress(){
+        if(!available(id))return;
+        int cursor=score.index();
+        device.edit().putInt("cursor:"+id,cursor).putInt("bar:"+id,score.barNumber(cursor)).apply();
+    }
+    private void applyTempo(){
+        int local=CatalogStore.tempo(this,id);
+        bpm=local==0?library.getInt("tempo",80):local;
+    }
+    private void loadScore(String key,boolean resume,boolean visit){
+        stop();endQuick();write(false);screen=PRACTICE;full=fold=false;id=key;
+        draftPending=proofPending=false;
+        if(emptyLibrary!=null){page.removeView(emptyLibrary);emptyLibrary=null;}
+        score.load(id,null);files.show(0,false);
+        if(id==null){
+            // No synthetic key: no ghost score in preferences, backups, or recent items.
+            start=end=-1;library.edit().remove("last").apply();
+            LinearLayout empty=new LinearLayout(this);empty.setOrientation(LinearLayout.VERTICAL);
+            empty.setBackgroundColor(Color.WHITE);empty.setGravity(Gravity.CENTER);empty.setElevation(dp(15));empty.setClickable(true);
+            empty.addView(text(tr("暂无曲目","No scores yet"),20));
+            toggle(button(empty,tr("打开曲库","Open library"),v->catalog()),true);
+            button(empty,tr("新建 / 导入","New / Import"),v->newFromCatalog(""));
+            emptyLibrary=empty;page.addView(empty,-1,-1);return;
+        }
+        library.edit().putString("last",id).apply();
+        if(visit||!device.contains("recent:"+id))device.edit().putLong("recent:"+id,System.currentTimeMillis()).apply();
+        if(resume)score.select(device.getInt("cursor:"+id,0));
+        applyTempo();resetSelection();
+    }
+    void open(String key){loadScore(key,false,true);}
+    private void offerDraft(boolean proof){
+        if(!score.hasDraft()){if(proof)navigate(PROOF);return;}
+        draftPending=true;proofPending=proof;
+        int cursor=score.index();
+        new AlertDialog.Builder(this).setTitle(tr("上次编谱尚未完成","Unfinished score"))
+            .setMessage(tr("继续编辑可恢复草稿；放弃只移除草稿，不改变原谱。","Resume your draft or discard it. The saved score will not change."))
+            .setPositiveButton(tr("继续编辑","Keep editing"),(d,i)->{
+                draftPending=false;navigate(proof&&files.count()>0?PROOF:EDIT);
+            }).setNegativeButton(tr("放弃草稿","Discard draft"),(d,i)->{
+                draftPending=false;score.beginSession();score.endSession(false);score.select(cursor);resetSelection();
+                if(proof)navigate(PROOF);
+            }).setOnCancelListener(d->draftPending=false).show();
     }
     void catalog(){
         endQuick();if(editing()){leave(this::catalog);return;}
-        stop();ArrayList<String> ids=new ArrayList<>();
-        for(String k:library.getAll().keySet())if(k.startsWith("name:"))ids.add(k.substring(5));
-        ids.sort(Comparator.comparingInt((String k)->library.getInt("grade:"+k,0)).thenComparing(this::name));
-        String[] entries=new String[ids.size()];for(int i=0;i<ids.size();i++)entries[i]=name(ids.get(i));
-        new AlertDialog.Builder(this).setTitle(tr("本机曲库 · 按级别排列","Library · By grade")).setItems(entries,(d,i)->open(ids.get(i)))
-                .setNeutralButton(tr("Nextcloud 同步","Nextcloud sync"),(d,i)->CloudDialog.show(this))
-                .setPositiveButton(tr("新建 / 导入","New / Import"),(d,i)->files.choose()).show();
+        stop();saveProgress();CatalogScreen.show(this);
+    }
+    void openFromCatalog(String key,boolean resume,boolean proof){
+        if(editing()){leave(()->openFromCatalog(key,resume,proof));return;}
+        if(!available(key)){exitCatalog();return;}
+        endQuick();saveProgress();loadScore(key,resume,true);offerDraft(proof);
+    }
+    void exitCatalog(){
+        if(available(id)){applyTempo();refresh();return;}
+        loadScore(firstAvailable(),true,false);
+        if(id!=null)offerDraft(false);
+    }
+    void newFromCatalog(String book){
+        if(editing()){leave(()->newFromCatalog(book));return;}
+        stop();endQuick();saveProgress();
+        if(id!=null&&!available(id))loadScore(firstAvailable(),true,false);
+        files.newScore(book);
+    }
+    void filesFromCatalog(String key){
+        if(editing()){leave(()->filesFromCatalog(key));return;}
+        if(!available(key)){exitCatalog();return;}
+        endQuick();saveProgress();loadScore(key,true,true);files.choose();
     }
     void refresh(){
         if(id==null)return;
@@ -343,6 +412,8 @@ public class Main extends Activity {
     }
     void settings(){
         stop();endQuick();LinearLayout form=new LinearLayout(this);form.setOrientation(1);
+        boolean customTempo=CatalogStore.tempo(this,id)!=0;
+        if(customTempo)form.addView(text(tr("速度仅应用于当前曲目","Tempo applies to this score only"),14));
         LinearLayout speedRow=row(form);TextView value=text(bpm+" BPM",20);
         SeekBar speed=new SeekBar(this);speed.setMax(210);speed.setProgress(bpm-30);
         button(speedRow,"−",v->speed.incrementProgressBy(-1));speedRow.addView(value);button(speedRow,"+",v->speed.incrementProgressBy(1));form.addView(speed);
@@ -359,7 +430,9 @@ public class Main extends Activity {
             bpm=30+speed.getProgress();reference=440+hz.getSelectedItemPosition();preBars=pre.getSelectedItemPosition();division=1+sub.getSelectedItemPosition();
             speedStep=new int[]{0,2,5,10}[step.getSelectedItemPosition()];
             click=clicks.isChecked();
-            library.edit().putBoolean("click",click).putInt("tempo",bpm).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint(tr("已保存练习设置","Practice settings saved"));
+            SharedPreferences.Editor settings=library.edit();
+            if(customTempo)CatalogStore.setTempo(this,id,bpm);else settings.putInt("tempo",bpm);
+            settings.putBoolean("click",click).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint(tr("已保存练习设置","Practice settings saved"));
         }).show();
     }
     void hint(String message){
@@ -445,17 +518,20 @@ public class Main extends Activity {
     @Override protected void onResume(){super.onResume();CloudSync.resume(this);}
     @Override protected void onPause(){
         if(tuner!=null&&tuner.isShowing())tuner.dismiss();
-        CloudSync.flush(this);
+        saveProgress();CloudSync.flush(this);
         stop();super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle b){
+        saveProgress();files.saveImport(b);
+        b.putBoolean("draftPending",draftPending);b.putBoolean("proofPending",proofPending);
         b.putInt("screen",screen);b.putBoolean("full",full);b.putBoolean("quick",quick);b.putBoolean("fold",fold);b.putBoolean("writing",writing);b.putInt("requested",requested);
         b.putString("id",id);b.putInt("cursor",score.index());b.putInt("start",start);b.putInt("end",end);b.putBoolean("loop",loop);super.onSaveInstanceState(b);
+        CatalogScreen.save(this,b);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
-        super.onActivityResult(req,result,data);if(result==RESULT_OK)files.result(req,data);
+        super.onActivityResult(req,result,data);if(result==RESULT_OK)files.result(req,data);else files.cancelImport();
     }
-    @Override protected void onDestroy(){CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
+    @Override protected void onDestroy(){CatalogScreen.release(this);CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
     private void help(){
         message(tr("琴伴 · 离线练习室","ViolinMate · Practice guide"),
             tr("练习：点音定位，长按或点快改调整音高、指法和弓向。轻点空白处结束快改。点全屏只读谱。",

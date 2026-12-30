@@ -1,6 +1,8 @@
 package org.violinmate;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
+import org.robolectric.shadows.ShadowDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.View;
@@ -69,8 +71,12 @@ public class BilingualStudioTest {
         activity.finishEdit(false,Studio.PRACTICE);assertEquals(title,activity.rawTitle());
         activity.more();AlertDialog more=ShadowAlertDialog.getLatestAlertDialog();ListAdapter menu=more.getListView().getAdapter();
         assertEquals("语言 / Language",menu.getItem(6));assertEquals("Nextcloud sync",menu.getItem(7));more.dismiss();
-        activity.catalog();AlertDialog library=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals("Nextcloud sync",library.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());library.dismiss();
+        activity.catalog();Dialog library=ShadowDialog.getLatestDialog();assertTrue(library.isShowing());
+        View catalog=library.getWindow().getDecorView().findViewWithTag("catalogRoot");assertNotNull(catalog);
+        assertNotNull(catalog.findViewWithTag("catCloud"));
+        String[] tabs={"Books","Practice","Manage"};
+        for(int i=0;i<tabs.length;i++)assertEquals(tabs[i],((TextView)catalog.findViewWithTag("catTab"+i)).getText().toString());
+        library.dismiss();
     }
     @Test public void englishNarrowPhone(){english();}
     @Test @Config(qualifiers="en-rUS-w700dp-h360dp-land-mdpi") public void englishShortLandscape(){english();}

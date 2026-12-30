@@ -5,17 +5,14 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
-/** Basic offline reader for upright, dark-on-light, monophonic treble staves. */
+/** Offline reader for dark-on-light monophonic treble staves. */
 public final class Scan {
     private Scan() {}
     private static final int LIMIT = 2400;
-    private static final int[] NATURALS = {0, 2, 4, 5, 7, 9, 11};
 
-    /** Natural MIDI notes in reading order. Key signatures and accidentals are not interpreted. */
+    /** Natural MIDI notes in reading order (0 for a detected rest). Key signatures and accidentals are not interpreted. */
     public static int[] recognize(Bitmap bitmap) {
         return pitches(locate(bitmap));
     }
@@ -24,6 +21,7 @@ public final class Scan {
     // geometry is in the original input bitmap's pixel space, even after scaling.
     static final class Head {
         final int pitch;
+        int line, ticks=12;
         final float x, y, bottom, gap;
         Head(int pitch, float x, float y, float bottom, float gap) {
             this.pitch = pitch;
@@ -103,80 +101,18 @@ public final class Scan {
     }
 
     private static List<Head> detect(byte[] pixels, int w, int h, int cutoff, float sx, float sy) {
-        int[] projection = new int[h];
-        int peak = 0;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                if ((pixels[y * w + x] & 255) <= cutoff) projection[y]++;
-            }
-            peak = Math.max(peak, projection[y]);
-        }
-        int bar = Math.max(w / 4, (int) (peak * 0.55));
-        List<Double> lines = new ArrayList<>();
-        for (int y = 0; y < h;) {
-            if (projection[y] < bar) { y++; continue; }
-            int first = y++;
-            while (y < h && projection[y] >= bar) y++;
-            lines.add((first + y - 1) / 2.0);
-        }
-        List<Head> result = new ArrayList<>();
-        for (int i = 0; i + 4 < lines.size(); i++) {
-            double top = lines.get(i), bottom = lines.get(i + 4), gap = (bottom - top) / 4;
-            if (gap < 4 || gap > w / 6.0) continue;
-            boolean regular = true;
-            for (int j = 1; j < 4; j++) {
-                if (Math.abs(lines.get(i + j) - top - j * gap) > Math.max(1, gap * 0.14))
-                    regular = false;
-            }
-            if (!regular) continue;
-            int start = Math.max(0, (int) (top - 3 * gap));
-            int end = Math.min(h, (int) Math.ceil(bottom + 3 * gap));
-            if (i > 0) start = Math.max(start, (int) ((top + lines.get(i - 1)) / 2));
-            if (i + 5 < lines.size()) end = Math.min(end, (int) ((bottom + lines.get(i + 5)) / 2));
-            heads(pixels, w, cutoff, projection, bar, start, end, bottom, gap, result, sx, sy);
-            i += 4;
-        }
-        return result;
+        return new StaffReader(pixels,w,h,cutoff).read(sx,sy);
     }
 
-    private static void heads(byte[] pixels, int w, int cutoff, int[] projection, int bar,
-                              int start, int end, double bottom, double gap, List<Head> notes,
-                              float sx, float sy) {
-        int[] weight = new int[w], low = new int[w], high = new int[w];
-        Arrays.fill(low, end);
-        // Keep head-sized horizontal runs, dropping staff lines, ledger lines and thin stems.
-        for (int y = start; y < end; y++) {
-            if (projection[y] >= bar) continue;
-            for (int x = 0; x < w;) {
-                if ((pixels[y * w + x] & 255) > cutoff) { x++; continue; }
-                int left = x++;
-                while (x < w && (pixels[y * w + x] & 255) <= cutoff) x++;
-                int width = x - left;
-                if (width < gap * 0.45 || width > gap * 1.85) continue;
-                for (int k = left; k < x; k++) {
-                    weight[k]++;
-                    low[k] = Math.min(low[k], y);
-                    high[k] = y;
-                }
-            }
+    /** Smaller preliminary exercises often precede a full-size study on the same page. */
+    static int suggestedLine(List<Head> notes){
+        if(notes.isEmpty())return 0;
+        float previous=notes.get(0).gap;
+        int last=notes.get(notes.size()-1).line;
+        for(Head n:notes){
+            if(n.line>0 && n.line<last && n.gap>previous*1.23f)return n.line;
+            previous=n.gap;
         }
-        int min = Math.max(2, (int) Math.ceil(gap * 0.24));
-        for (int x = 0; x < w;) {
-            if (weight[x] < min) { x++; continue; }
-            int left = x, first = end, last = start, area = 0;
-            while (x < w && weight[x] >= min) {
-                first = Math.min(first, low[x]);
-                last = Math.max(last, high[x]);
-                area += weight[x++];
-            }
-            double width = (x - left) / gap, height = (last - first + 1) / gap;
-            if (width < 0.55 || width > 1.85 || height < 0.5 || height > 1.5
-                    || area < 0.28 * gap * gap || width < height * 0.65) continue;
-            // Bottom line = E4 (two diatonic steps above middle C).
-            int degree = 2 + (int) Math.round((2 * bottom - first - last) / gap);
-            int pitch = 60 + 12 * Math.floorDiv(degree, 7) + NATURALS[Math.floorMod(degree, 7)];
-            notes.add(new Head(pitch, (left + x) * .5f * sx, (first + last + 1) * .5f * sy,
-                    (float) bottom * sy, (float) gap * sy));
-        }
+        return 0;
     }
 }

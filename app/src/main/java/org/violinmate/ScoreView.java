@@ -147,11 +147,14 @@ public class ScoreView extends View {
         setClickable(true);
         describe();
     }
-    public void load(String id,int[] midi) {
+    private void resetForLoad(String id){
         key=id;original=null;modified=false;focus(-1,-1);
         history.clear();future.clear();
         a=b=-1;
         cursor=0;
+    }
+    public void load(String id,int[] midi) {
+        resetForLoad(id);
         String saved=id==null?null:prefs.getString(id,null);
         ScoreData loaded=null;
         if(saved!=null)try { loaded=ScoreData.decode(saved); } catch(JSONException ignored) { }
@@ -175,6 +178,22 @@ public class ScoreView extends View {
         cursor=size();
         for(int pitch:midi)score.notes.add(new Note(pitch));
         commit(before);
+    }
+    /** Import the selected rows in one change. Source indices are relative to the
+     * original JPEG, not the first selected row. Never rebuild a score on append:
+     * the seven public note columns cannot represent ink, photo anchors or resume. */
+    void importPhotoNotes(String id,boolean append,int[][] rows){
+        if(append&&rows.length==0)return;
+        Change before=append?new Change():null;
+        if(append)cursor=size();
+        else {resetForLoad(id);score=new ScoreData();}
+        for(int[] row:rows){
+            Note n=new Note(row[0]); // pitch zero is a detected rest
+            n.ticks=row[1]>0?row[1]:ScoreData.QUARTER;
+            n.photo=row[2];n.source=row[3];
+            score.notes.add(n);
+        }
+        if(append)commit(before);else changed(true);
     }
     void anchorPhotos(int start,int page,java.util.List<Integer> lengths){
         for(int count:lengths){
