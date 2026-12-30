@@ -15,9 +15,6 @@ public class RhythmTest {
         int[] ticks={6,12,12,6,12,12,12,12};
         int[] lines={0,1,0,0,1,0,0,0};
         assertArrayEquals(new int[]{0,1,1,1,2,2,3,3},Rhythm.bars(ticks,lines,24));
-        Scan.Head a=new Scan.Head(65,0,0,0,10),b=new Scan.Head(65,0,0,0,10);
-        a.accidental=1;a.ticks=6;b.barStart=true;
-        assertArrayEquals(new int[]{66,65},Scan.applyKey(Arrays.asList(a,b),0,2,4));
     }
     @Test public void automaticBeamGroupsFollowMeterNotSlurs(){
         ScoreData score=new ScoreData();score.meter(6,8,0);
@@ -32,7 +29,10 @@ public class RhythmTest {
     @Test public void photoGroupingSurvivesDraftReopenAndXml()throws Exception{
         int[][] rows=new int[10][];
         for(int i=0;i<10;i++)rows[i]=new int[]{65,3,0,25+i,i==2?1:0,i==1||i==4||i==9?-1:1};
-        ScoreView v=load("photo");v.importPhotoNotes("photo",false,rows,2,4,0);v.beginSession();v.select(4);
+        ScoreData legacy=new ScoreData();legacy.meter(2,4,0);
+        for(int[] row:rows){ScoreData.Note n=new ScoreData.Note(row[0]);n.ticks=row[1];n.photo=row[2];n.source=row[3];n.boundary=row[4];n.join=row[5];legacy.notes.add(n);}
+        RuntimeEnvironment.getApplication().getSharedPreferences("violin_score_v1",0).edit().putString("photo",legacy.encode()).apply();
+        ScoreView v=load("photo");v.beginSession();v.select(4);
         v.meter(2,4,1,true,false,99,1);assertEquals(66,v.target());
         ScoreView recovered=load("photo");recovered.beginSession();assertEquals(66,recovered.target());
         recovered.edit("undo");assertEquals(65,recovered.target());assertEquals(1,recovered.barNumber(2));

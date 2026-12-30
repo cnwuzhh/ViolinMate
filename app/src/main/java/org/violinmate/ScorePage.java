@@ -251,6 +251,14 @@ final class ScorePage {
                 if(last>i)group.draw(c,i,last,y,cursor);
                 i=last+1;
             }
+            // A tie joins two equal pitches. Keep its ink close to the heads,
+            // separate from the longer teal bowing slur below the system.
+            for(int k=start;k<limit;k++){
+                Note note=data.notes.get(k);float head=headY(k);
+                if(k==start&&k>0&&data.notes.get(k-1).tie)
+                    tie(c,left(r)-2,x(k)-4,head,note.step);
+                if(note.tie)tie(c,x(k)+4,k+1<limit?x(k+1)-4:endOfStaff,head,note.step);
+            }
             // Draw one continuous arc for each run, carrying it across line/page breaks.
             int i=start;
             while(i<limit) {
@@ -267,6 +275,12 @@ final class ScorePage {
         }
         for(Stroke stroke:data.ink)drawStroke(c,stroke,first,end);
         if(current!=null)drawStroke(c,current,first,end);
+    }
+    private void tie(Canvas c,float x1,float x2,float y,int step){
+        if(x2<=x1)return;
+        int dir=step>=4?-1:1;float base=y+dir*5;
+        path.reset();path.moveTo(x1,base);path.quadTo((x1+x2)/2,base+dir*Math.min(12,(x2-x1)*.45f),x2,base);
+        pen(INK,1.5f);c.drawPath(path,p);
     }
     private void drawStroke(Canvas c,Stroke s,int first,int end) {
         int r=line(s.anchor);

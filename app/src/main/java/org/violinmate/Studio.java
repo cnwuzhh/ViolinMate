@@ -1,6 +1,7 @@
 package org.violinmate;
 
 import android.app.AlertDialog;
+import android.os.Bundle;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -24,7 +25,7 @@ final class Studio {
     private TextView title,subtitle;
     private Button previous,next,header;
     private int proofPage=-1,rangePage=-1;
-    private boolean manualPage;
+    private boolean manualPage,hasPageAnchors;
     private final BitSet checked=new BitSet();
     private int checkedRevision;
     private int dp(int n){return a.dp(n);}
@@ -186,6 +187,7 @@ final class Studio {
         l=addRow(parent);key(l,tr("附点","Dot"),()->a.edit("dot"));key(l,tr("三连音","Triplet"),()->a.edit("triplet"));active(key(l,tr("休止","Rest"),()->a.edit("rest")),rest);
         parent.addView(caption(tr("音符与演奏法","Notes & technique"),14));l=addRow(parent);key(l,tr("插入","Insert"),()->a.edit("insert"));key(l,tr("删除","Delete"),()->a.edit("delete"));active(key(l,tr("连下音","Slur next"),()->a.edit("slur")),n[4]!=0);
         l=addRow(parent);key(l,tr("批量弓法","Set bowing"),a::batch);key(l,tr("选段连弓","Slur range"),a::connect);
+        active(enable(key(l,tr("延音线","Tie next"),()->a.edit("tie")),score.canTie()),score.tied(score.index()));
         if(!rest){l=addRow(parent);key(l,tr("把位","Position")+attribute(ScoreData.POSITIONS[n[5]]),()->a.pickValue("position",ScoreData.POSITIONS));key(l,tr("弓段","Bow")+attribute(ScoreData.REGIONS[n[6]]),()->a.pickValue("region",ScoreData.REGIONS));}
         if(!wide)key(addRow(parent),tr("放弃修改","Discard changes"),a::leaveEdit);
     }
@@ -203,9 +205,12 @@ final class Studio {
         subtitle.setText(a.running?(a.mode==2?tr("轮到你","Your turn"):tr("示范中","Playing")):a.screen==PHRASE?tr("先听，再模仿","Listen, then repeat"):a.editing()?progress:range+"    "+score.beats()+"/"+score.unit());
         if(a.screen==PROOF){
             if(checkedRevision!=score.generation()){checked.clear(bar);checkedRevision=score.generation();}
-            score.focus(score.barStart(i),score.barEnd(i));locate();
-            title.setText(progress+(wide?tr("    已核对 "+checked.cardinality()+" 节","    Checked: "+checked.cardinality()):""));
-            subtitle.setText(tr("原图 ","Source ")+(proofPage+1)+" / "+a.files.count());
+            score.focus(score.barStart(i),score.barEnd(i));showReference();
+            int pages=a.files.count();
+            String where=tr("第 "+(proofPage+1)+"/"+pages+" 页","p. "+(proofPage+1)+"/"+pages);
+            title.setText(wide?progress+tr("    已核对 "+checked.cardinality()+" 节","    Checked: "+checked.cardinality()):
+                    pages>1?where+" · "+(bar+1)+"/"+count:progress);
+            subtitle.setText(tr("原图 ","Source ")+(proofPage+1)+" / "+pages);
         }
         if(header!=null){
             String label=HeaderDialog.label(score);
@@ -229,30 +234,54 @@ final class Studio {
         p.leftMargin=Math.max(dp(4),Math.min(root.getWidth()-width-dp(4),left));
         p.topMargin=Math.max(dp(4),Math.min(root.getHeight()-height-dp(4),top));bubble.setLayoutParams(p);
     }
-    void startProof(int page){checked.clear();checkedRevision=score.generation();manualPage=false;rangePage=page;proofPage=-1;}
-    private void locate(){
-        int i=score.index(),p=Math.max(0,rangePage);
-        if(!manualPage&&score.photoAt(i)>=0&&score.photoAt(i)<a.files.count())p=score.photoAt(i);
-        else if(!manualPage)for(int j=0;j<a.files.count();j++){
-            int offset=a.files.firstNote(j);if(offset>=0&&i>=offset&&i<offset+a.files.noteCount(j)){p=j;break;}
+    void startProof(int page){
+        checked.clear();checkedRevision=score.generation();
+        int count=a.files.count();
+        rangePage=ScoreData.bound(page,0,count-1);proofPage=-1;
+        // New reference images have no relationship to individual notes. Only
+        // offer page following for old scores with saved page anchors/ranges.
+        hasPageAnchors=false;
+        for(int i=0;i<score.size()&&!hasPageAnchors;i++)hasPageAnchors=score.photoAt(i)>=0&&score.photoAt(i)<count;
+        for(int p=0;p<count&&!hasPageAnchors;p++)hasPageAnchors=a.files.firstNote(p)>=0&&a.files.noteCount(p)>0;
+        manualPage=!hasPageAnchors||rangePage>0;
+    }
+    void saveReview(Bundle state){
+        state.putInt("reviewPage",proofPage);
+        state.putBoolean("reviewManual",manualPage);
+        state.putLongArray("reviewChecked",checked.toLongArray());
+    }
+    void restoreReview(Bundle state){
+        manualPage=!hasPageAnchors||state.getBoolean("reviewManual");
+        long[] marks=state.getLongArray("reviewChecked");
+        if(marks!=null)checked.or(BitSet.valueOf(marks));
+    }
+    private void showReference(){
+        int count=a.files.count();if(count==0)return;
+        if(!manualPage){
+            int i=score.index(),p=score.photoAt(i);
+            if(p>=0&&p<count)rangePage=p;
+            else for(int j=0;j<count;j++){
+                int offset=a.files.firstNote(j);
+                if(offset>=0&&i>=offset&&i-offset<a.files.noteCount(j)){rangePage=j;break;}
+            }
         }
-        if(p!=proofPage){proofPage=p;proof.load(a.files.source(p));}
-        if(score.photoAt(i)>=0){
-            if(score.photoAt(i)!=p){proof.locate(-1,-1,-1);return;}
-            int l=i,r=i,first=score.barStart(i),last=score.barEnd(i);
-            while(l>first&&score.photoAt(l-1)==p)l--;
-            while(r<last&&score.photoAt(r+1)==p)r++;
-            proof.locate(score.sourceAt(i),score.sourceAt(l),score.sourceAt(r));return;
-        }
-        int offset=a.files.firstNote(p),size=a.files.noteCount(p);
-        if(offset<0||size==0||i<offset||size>0&&i>=offset+size||size<0&&a.files.count()>1)proof.locate(-1,-1,-1);
-        else proof.locate(i-offset,Math.max(0,score.barStart(i)-offset),Math.min(size>0?size-1:Integer.MAX_VALUE,score.barEnd(i)-offset));
+        rangePage=ScoreData.bound(rangePage,0,count-1);
+        if(rangePage!=proofPage){proofPage=rangePage;proof.load(a.files.source(proofPage));}
+        proof.setContentDescription(tr("原图第 "+(proofPage+1)+" 页，双指缩放，单指拖动",
+                "Source page "+(proofPage+1)+". Pinch to zoom, drag to pan."));
     }
     private void pages(){
-        String[] list=new String[a.files.count()+1];list[0]=tr("自动跟随","Follow score");for(int i=1;i<list.length;i++)list[i]=tr("原图第 "+i+" 页","Source page "+i);
-        new AlertDialog.Builder(a).setTitle(tr("对照原图","Source images")).setItems(list,(d,i)->{
-            manualPage=i>0;if(i>0){rangePage=i-1;int first=score.firstOnPage(rangePage);if(first<0)first=a.files.firstNote(rangePage);if(first>=0)score.select(first);}update();
-        }).show();
+        int offset=hasPageAnchors?1:0;
+        String[] list=new String[a.files.count()+offset];
+        if(hasPageAnchors)list[0]=tr("自动跟随","Follow score");
+        for(int i=0;i<a.files.count();i++)list[i+offset]=tr("原图第 "+(i+1)+" 页","Source page "+(i+1));
+        new AlertDialog.Builder(a).setTitle(tr("对照原图","Source images"))
+            .setSingleChoiceItems(list,manualPage?proofPage+offset:0,(d,i)->{
+                manualPage=i>=offset;
+                // Browsing reference images never changes the selected bar.
+                if(manualPage)rangePage=i-offset;
+                d.dismiss();update();
+            }).show();
     }
     private void jumpBar(int dir){int i=dir<0?score.barStart(score.index())-1:score.barEnd(score.index())+1;if(i>=0&&i<score.size()){score.select(i);update();}}
     private void verify(){

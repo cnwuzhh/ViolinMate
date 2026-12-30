@@ -167,31 +167,24 @@ public class ScoreView extends View {
         changed(saved==null || (loaded!=null && saved.trim().startsWith("[")));
     }
     public void replace(int[][] data,int beats,int unit,int fifths) {
-        replace(data,beats,unit,fifths,null,null);
+        replace(data,beats,unit,fifths,null);
     }
-    void replace(MusicXml.Song song){
-        replace(song.notes,song.beats,song.unit,song.fifths,song.boundaries,song.joins);
-    }
-    void writeXml(java.io.OutputStream out,String title)throws java.io.IOException{
-        int[] bars=new int[size()];boolean[] links=new boolean[size()];
-        for(int i=0;i<size();i++){
-            Note n=score.notes.get(i);bars[i]=n.bar;links[i]=n.beamNext;
-        }
-        MusicXml.write(out,title,fullNotes(),beats(),unit(),fifths(),bars,links);
-    }
-    private void replace(int[][] data,int beats,int unit,int fifths,int[] boundaries,int[] joins) {
-        Change before=new Change();
-        score=new ScoreData();
-        score.meter(beats,unit,fifths);
+    void replace(MusicXml.Song song){replace(song.notes,song.beats,song.unit,song.fifths,song);}
+    String snapshot(){return score.encode();}
+    void writeXml(OutputStream out,String title)throws IOException{score.writeXml(out,title,"","",0,false);}
+    private void replace(int[][] data,int beats,int unit,int fifths,MusicXml.Song song){
+        Change before=new Change();score=new ScoreData();score.meter(beats,unit,fifths);
+        if(song!=null){score.movement=song.movement;score.tempoText=song.tempoText;score.sourceTempo=song.tempo;}
         if(data!=null)for(int i=0;i<data.length;i++)if(data[i]!=null&&data[i].length>0){
             Note n=new Note(data[i]);
-            if(boundaries!=null)n.boundary=boundaries[i];
-            if(joins!=null)n.join=joins[i];
+            if(song!=null){
+                if(song.boundaries!=null)n.boundary=song.boundaries[i];
+                if(song.joins!=null)n.join=song.joins[i];
+                if(song.ties!=null)n.tie=song.ties[i];
+            }
             score.notes.add(n);
         }
-        cursor=0;
-        a=b=-1;
-        commit(before);
+        cursor=0;a=b=-1;commit(before);
     }
     public void append(int[] midi) {
         if(midi==null || midi.length==0)return;
@@ -199,26 +192,6 @@ public class ScoreView extends View {
         cursor=size();
         for(int pitch:midi)score.notes.add(new Note(pitch));
         commit(before);
-    }
-    /** Import the selected rows in one change. Source indices are relative to the
-     * original JPEG, not the first selected row. Never rebuild a score on append:
-     * the seven public note columns cannot represent ink, photo anchors or resume. */
-    void importPhotoNotes(String id,boolean append,int[][] rows){
-        importPhotoNotes(id,append,rows,4,4,0);
-    }
-    void importPhotoNotes(String id,boolean append,int[][] rows,int beats,int unit,int fifths){
-        if(append&&rows.length==0)return;
-        Change before=append?new Change():null;
-        if(append)cursor=size();
-        else {resetForLoad(id);score=new ScoreData();score.meter(beats,unit,fifths);}
-        for(int[] row:rows){
-            Note n=new Note(row[0]); // pitch zero is a detected rest
-            n.ticks=row[1]>0?row[1]:ScoreData.QUARTER;
-            n.photo=row[2];n.source=row[3];
-            if(row.length>=6){n.boundary=row[4];n.join=row[5];}
-            score.notes.add(n);
-        }
-        if(append)commit(before);else changed(true);
     }
     void anchorPhotos(int start,int page,java.util.List<Integer> lengths){
         for(int count:lengths){
@@ -293,7 +266,7 @@ public class ScoreView extends View {
         Change before=new Change();
         for(int i=start;i<=end;i++){
             Note n=score.notes.get(i);
-            if(n.pitch==0||(i>0&&score.notes.get(i-1).slur))n.bow=0;
+            if(n.pitch==0||(i>0&&(score.notes.get(i-1).slur||score.notes.get(i-1).tie)))n.bow=0;
             else {n.bow=Integer.signum(dir);dir=-dir;}
         }
         commit(before);
@@ -347,6 +320,13 @@ public class ScoreView extends View {
         for(int i=0;i<size();i++) { Note n=score.notes.get(i); out[i][0]=n.pitch; out[i][1]=n.ticks; }
         return out;
     }
+    boolean canTie(){return score.playablePair(cursor)&&target()==score.notes.get(cursor+1).pitch;}
+    boolean tied(int i){return i>=0&&i<size()&&score.notes.get(i).tie;}
+    int[][] performance(){
+        int[][] rows=notes();
+        for(int i=0;i<rows.length;i++)if(tied(i))rows[i]=new int[]{rows[i][0],rows[i][1],1};
+        return rows;
+    }
     public int[][] fullNotes() {
         int[][] out=new int[size()][];
         for(int i=0;i<size();i++)out[i]=score.notes.get(i).row();
@@ -387,6 +367,7 @@ public class ScoreView extends View {
         Change before=new Change();
         Note n=score.notes.get(cursor);
         switch(action) {
+            case "tie":if(!canTie())return;n.tie=!n.tie;break;
             case "shorter": case "longer":
                 int old=n.ticks;
                 n.duration(action.equals("shorter")?-1:1);
@@ -410,7 +391,7 @@ public class ScoreView extends View {
                 break;
             case "insert":
                 Note next=new Note(n.pitch); next.ticks=n.ticks;
-                next.slur=n.slur;next.photo=n.photo;next.source=n.source;
+                next.tie=n.tie;next.slur=n.slur;next.photo=n.photo;next.source=n.source;
                 next.join=n.join;n.join=0;
                 score.notes.add(++cursor,next);
                 for(Stroke s:score.ink)if(s.anchor>=cursor)s.anchor++;
@@ -420,7 +401,7 @@ public class ScoreView extends View {
             case "delete":
                 if(size()==1)return;
                 if(cursor>0){
-                    Note prev=score.notes.get(cursor-1);prev.slur &= n.slur;
+                    Note prev=score.notes.get(cursor-1);prev.slur &= n.slur;prev.tie &= n.tie;
                     if(prev.join>0)prev.join=n.join;
                 }
                 if(cursor<score.last()&&n.boundary>0)score.notes.get(cursor+1).boundary=1;
@@ -466,6 +447,7 @@ public class ScoreView extends View {
         if(n.triplet())description.append(tr(" 三连音", " triplet"));
         if(n.bow!=0)description.append(n.bow==1?tr(" · 下弓", " · down-bow"):tr(" · 上弓", " · up-bow"));
         if(n.finger>=0)description.append(n.finger==0?tr(" · 空弦", " · open string"):tr(" · "+n.finger+" 指", " · finger "+n.finger));
+        if(n.tie)description.append(tr(" · 延音至下音"," · tied to next note"));
         if(n.slur)description.append(tr(" · 连至下音", " · slur to next note"));
         if(n.position!=0)description.append(tr(" · "+n.position+" 把位", " · position "+n.position));
         if(n.region!=0)description.append(" · ").append(Lang.title(ScoreData.REGIONS[n.region]));

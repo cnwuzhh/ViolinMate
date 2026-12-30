@@ -64,9 +64,10 @@ public class BilingualExtrasTest {
     @Test public void gradeEditsDoNotRenameBuiltInScores(){
         language("en");controller=Robolectric.buildActivity(Main.class).setup();Main a=controller.get();a.open("study03");
         String original=a.rawTitle();a.files.choose();AlertDialog files=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals("New score",files.getListView().getItemAtPosition(0));
-        assertEquals("Rename or set grade",files.getListView().getItemAtPosition(8));
-        files.getListView().performItemClick(null,8,8);Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Import MusicXML / MXL",files.getListView().getItemAtPosition(0));
+        assertEquals("New score",files.getListView().getItemAtPosition(1));
+        assertEquals("Rename or set grade",files.getListView().getItemAtPosition(7));
+        files.getListView().performItemClick(null,7,7);Shadows.shadowOf(Looper.getMainLooper()).idle();
         AlertDialog form=ShadowAlertDialog.getLatestAlertDialog();
         assertEquals(Lang.title(original),find(form.getWindow().getDecorView(),null).getText().toString());
         form.getButton(AlertDialog.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();

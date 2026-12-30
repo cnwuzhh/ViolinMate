@@ -27,7 +27,7 @@ public class Player {
     public void play(ScoreView view, int bpm, int beats, int unit, boolean violin, boolean click,
                      boolean loop, boolean metroOnly, int start, int end, int countInBars,
                      int subdivision, int speedStep, int reference, Runnable onCompleted) {
-        int[][] notes = metroOnly ? null : view.notes();
+        int[][] notes = metroOnly ? null : view.performance();
         int first = metroOnly ? 0 : Math.max(0, Math.min(start, notes.length - 1));
         int last = metroOnly ? -1 : end < 0 ? notes.length - 1 : Math.max(first, Math.min(end, notes.length - 1));
         Playback music = new Playback(bank, notes, bpm, beats, unit, violin, click, loop,

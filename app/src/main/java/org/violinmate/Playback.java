@@ -83,6 +83,9 @@ final class Playback {
         return origin + ticks * beatFrames * unit / TICKS_PER_WHOLE;
     }
 
+    private boolean continues(int i){
+        return i>=first&&i<last&&notes[i].length>2&&notes[i][2]==1&&notes[i][0]>0&&notes[i][0]==notes[i+1][0];
+    }
     private boolean advance() {
         if (notes.length == 0) return false;
         if (ticks == 0) {
@@ -93,11 +96,12 @@ final class Playback {
             beginPass(boundary());
         }
         int[] note = notes[position];
+        boolean sustain=continues(position-1);
         cues.addLast(new Cue(frame, position++));
-        noteStart = frame;
+        if(!sustain)noteStart = frame;
         ticks += Math.max(1, note[1]);
         noteEnd = Math.round(boundary());
-        voice = bank.voice(note[0], violin, reference);
+        if(!sustain)voice = bank.voice(note[0], violin, reference);
         return true;
     }
 
@@ -122,7 +126,7 @@ final class Playback {
             }
             double sample = 0;
             if (voice != null) {
-                double release = Math.min(1.0, (noteEnd - frame) / (RATE * .020));
+                double release = continues(position-1)?1.0:Math.min(1.0, (noteEnd - frame) / (RATE * .020));
                 sample = voice.sample(frame - noteStart) * release * 32767;
             }
             if (pulseSound != null && clickAge < pulseSound.length) sample += pulseSound[clickAge++];

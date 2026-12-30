@@ -41,11 +41,11 @@ final class HeaderDialog {
             tr("8 · 八分音符","8 · Eighth"),tr("16 · 十六分音符","16 · 16th")},Integer.numberOfTrailingZeros(score.unit()));
         Spinner key=choice(a,form,tr("调号","Key"),"headerKey",keys,score.fifths()+7);
         CheckBox repitch=check(a,form,tr("按新调号修正音高","Correct pitches using the new key"),"headerRepitch");
-        form.addView(a.text(tr("默认保留实际音高。照片调号识别有误时，可勾选修正，例如把 F 改为 F♯。",
-                "Keep sounding pitches by default. If a photo’s key was misread, enable this to correct notes such as F to F♯."),13));
+        form.addView(a.text(tr("默认保留实际音高。导入的调号有误时，可勾选修正，例如把 F 改为 F♯。",
+                "Keep sounding pitches by default. If the imported key is incorrect, enable this to correct notes such as F to F♯."),13));
         CheckBox rebar=check(a,form,tr("按拍号重排全曲小节线","Rebuild all bars from the meter"),"headerRebar");
-        form.addView(a.text(tr("默认保留原图和手动小节线。勾选将清除这些标记，按时值重新分小节。",
-                "Keep printed and manual barlines by default. Rebuilding removes those marks and groups notes by duration."),13));
+        form.addView(a.text(tr("默认保留导入和手动设置的小节线。勾选将清除这些标记，按时值重新分小节。",
+                "Keep imported and manual barlines by default. Rebuilding removes those marks and groups notes by duration."),13));
         int index=score.index();boolean canBeam=score.canBeam();
         if(index>0||canBeam)heading(a,form,Main.noteLabel(score.barNumber(index)+1,index-score.barStart(index)+1));
         Spinner bar=index==0?null:choice(a,form,tr("当前音前的小节线","Barline before note"),"headerBar",new String[]{

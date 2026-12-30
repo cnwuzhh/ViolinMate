@@ -10,19 +10,26 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.zip.*;
 
 /** Offline, additive backup. Run on a worker with normal library writes suspended.
- * Both ZIP formats use one bounded UTF-8 index and ordinal image entries. V2
- * adds two sorted sets before the song count and one catalog string per song.
- * The journal and the score fingerprint deliberately remain independent of v2.
+ * One bounded index and ordinal file entries. V2 adds two sorted sets before
+ * the song count and one catalog string per song. V3 follows each such string
+ * with a 32-bit original byte length (0 = absent), then, if present, the SHA-256
+ * digest of originals/N.bin (zero-based order of present originals). Original
+ * MusicXML/MXL bytes are opaque: never unzip, parse or execute them here.
  * Neither archive paths nor remote file names are ever used as extraction targets.
  */
 final class LibraryArchive {
@@ -33,10 +40,10 @@ final class LibraryArchive {
         private Info(int songs,int photos,long created){this.songs=songs;this.photos=photos;this.created=created;}
     }
     private static final int MAGIC=0x564d4101, MIB=1024*1024;
-    private static final int MAX_INDEX=12*MIB, MAX_IMAGE=16*MIB, MAX_TOTAL=512*MIB;
+    private static final int MAX_INDEX=12*MIB, MAX_IMAGE=16*MIB, MAX_ORIGINAL=8*MIB, MAX_TOTAL=512*MIB;
     private static final int MAX_SONGS=4096,MAX_PAGES=8192;
-    private static final String INDEX="library.v1", INDEX2="library.v2", TOKEN="archive:committed";
-    private static final int MAGIC2=0x564d4102, MAX_NAMES=512, MAX_NAME=64, MAX_META=256*1024, MAX_CATALOG=4*MIB;
+    private static final String INDEX="library.v1", INDEX2="library.v2", INDEX3="library.v3", TOKEN="archive:committed";
+    private static final int MAGIC2=0x564d4102, MAGIC3=0x564d4103, MAX_NAMES=512, MAX_NAME=64, MAX_META=256*1024, MAX_CATALOG=4*MIB;
     private static final String BOOKS="catalogBooks", LISTS="catalogLists", CATALOG="catalog:", DEFAULT="@default";
     private static final String[] SETTINGS={"tempo","hz","pre","division","step","violin","click","serial","last"};
     private static final int[] MIN={30,440,0,1,0}, MAX={240,443,2,4,10};
@@ -121,14 +128,28 @@ final class LibraryArchive {
             String clean=result.toString();bound(clean.getBytes(StandardCharsets.UTF_8).length,MAX_META);return clean;
         }catch(JSONException|IllegalStateException e){throw bad();}
     }
-    private static final class Page {
-        int start,size,number;
-        byte[] digest;
+    private static class Attachment {
+        final String entry;
+        final int max;
         File file;
+        byte[] digest;
+        Attachment(String entry,int max){this.entry=entry;this.max=max;}
+        byte[] stamp(){return ByteBuffer.allocate(16).putLong(file.length()).putLong(file.lastModified()).array();}
+    }
+    private static final class Page extends Attachment {
+        int start,size;
+        Page(int number){super("photos/"+number+".jpg",MAX_IMAGE);}
+    }
+    private static final class Original extends Attachment {
+        final int length;
+        long modified;
+        Original(int number,int length){super("originals/"+number+".bin",MAX_ORIGINAL);this.length=length;}
+        @Override byte[] stamp(){return ByteBuffer.allocate(8).putLong(modified).array();} // length already encoded
     }
     private static final class Song {
         String key,title,score,draft,catalog="";
         int grade;
+        Original original;
         final List<Page> pages=new ArrayList<>();
         // Distinguish intentional variations (title, grade, draft, annotations, original
         // image bytes and anchors), but never include device IDs or copy suffixes.
@@ -142,6 +163,9 @@ final class LibraryArchive {
                     ScoreData d=ScoreData.decode(score);d.prepare();canonical=d.encode();
                 }catch(JSONException ignored){/* An unreadable local entry is still reserved. */}
                 encode(out,canonical);
+                // Keep existing fingerprints/aliases byte-identical when no
+                // original exists. Different originals must never be collapsed.
+                if(original!=null)out.write(original.digest);
             }
             return Base64.getEncoder().encodeToString(md.digest());
         }
@@ -152,7 +176,7 @@ final class LibraryArchive {
     }
     private static final OutputStream SINK=new OutputStream(){public void write(int b){}public void write(byte[] b,int off,int len){}};
     private static final class Book {
-        long created=System.currentTimeMillis();int photos;
+        long created=System.currentTimeMillis();int photos,originals;
         final List<Song> songs=new ArrayList<>();
         final Map<String,String> prefs=new TreeMap<>();
         final Set<String> books=new TreeSet<>(),lists=new TreeSet<>();
@@ -172,17 +196,22 @@ final class LibraryArchive {
         void setCatalog(Song song,String raw,boolean importing)throws IOException{
             song.catalog=metadata(raw,false,importing?this:null);charge(song.catalog);
         }
-        boolean hasCatalog(){return catalogBytes!=0;}
+        int version(){return originals>0?MAGIC3:catalogBytes>0?MAGIC2:MAGIC;}
+        String index(){return version()==MAGIC3?INDEX3:version()==MAGIC2?INDEX2:INDEX;}
         Info info(){return new Info(songs.size(),photos,created);}
         void encode(DataOutputStream out)throws IOException{
-            boolean extended=hasCatalog();
-            out.writeInt(extended?MAGIC2:MAGIC);out.writeLong(created);out.writeInt(prefs.size());
+            boolean extended=version()!=MAGIC;
+            out.writeInt(version());out.writeLong(created);out.writeInt(prefs.size());
             for(Map.Entry<String,String> e:prefs.entrySet()){text(out,e.getKey());text(out,e.getValue());}
             if(extended)for(Set<String> names:Arrays.asList(books,lists)){
                 out.writeInt(names.size());for(String name:names)text(out,name);
             }
             out.writeInt(songs.size());for(Song s:songs){
                 text(out,s.key);s.encode(out,s.score);if(extended)text(out,s.catalog);
+                if(originals>0){
+                    out.writeInt(s.original==null?0:s.original.length);
+                    if(s.original!=null)out.write(s.original.digest);
+                }
             }
         }
     }
@@ -196,8 +225,8 @@ final class LibraryArchive {
             drafts=c.getSharedPreferences("violin_score_drafts_v1",0);
         }
         File image(String id,int page){return new File(dir,id+(page==0?"":"-"+page)+".jpg");}
+        File original(String id){return new File(dir,id+".original");}
     }
-    private static String photoName(int number){return "photos/"+number+".jpg";}
     private static Book snapshot(Store db,boolean strict)throws IOException{
         Book book=new Book();Map<String,?> lib=db.library.getAll();
         for(String k:SETTINGS)if(lib.containsKey(k))book.prefs.put(k,String.valueOf(lib.get(k)));
@@ -211,7 +240,7 @@ final class LibraryArchive {
             int count=bound(db.library.getInt("photos:"+s.key,db.image(s.key,0).isFile()?1:0),MAX_PAGES-book.photos);
             boolean complete=!s.score.isEmpty();
             for(int i=0;i<count;i++){
-                Page p=new Page();p.number=book.photos++;p.file=db.image(s.key,i);
+                Page p=new Page(book.photos++);p.file=db.image(s.key,i);
                 p.start=db.library.getInt("pageStart:"+s.key+":"+i,i==0?0:-1);
                 p.size=db.library.getInt("pageSize:"+s.key+":"+i,-1);
                 if(!Files.isRegularFile(p.file.toPath(),LinkOption.NOFOLLOW_LINKS))complete=false;
@@ -219,19 +248,36 @@ final class LibraryArchive {
                 s.pages.add(p);
             }
             if(!complete){if(strict)throw new IOException(Lang.tr("本地曲谱或原图缺失，未生成备份","A local score or photo is missing; no backup created"));continue;}
+            File original=db.original(s.key);
+            BasicFileAttributes attrs;
+            try{attrs=Files.readAttributes(original.toPath(),BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);}
+            catch(NoSuchFileException absent){attrs=null;}
+            if(attrs!=null){
+                long length=attrs.size();
+                if(!attrs.isRegularFile()||length<=0||length>MAX_ORIGINAL){
+                    if(strict)throw length>MAX_ORIGINAL?limit():bad();
+                    continue; // reserve this ID but never read an invalid local attachment
+                }
+                if(strict&&(bytes+=length)>MAX_TOTAL)throw limit();
+                s.original=new Original(book.originals++,(int)length);s.original.file=original;
+                s.original.modified=attrs.lastModifiedTime().toMillis();
+            }
             if(lib.containsKey(CATALOG+s.key))book.setCatalog(s,(String)lib.get(CATALOG+s.key),false);
             book.songs.add(s);bound(book.songs.size(),MAX_SONGS);
         }
         // Preserve the historical last pointer only for a legacy v1 snapshot.
         // Catalog recency, per-device cursors and other library keys stay local.
-        if(book.hasCatalog()||!lib.containsKey("name:"+book.prefs.get("last")))book.prefs.remove("last");
+        if(book.version()!=MAGIC||!lib.containsKey("name:"+book.prefs.get("last")))book.prefs.remove("last");
         return book;
     }
-    /** Local dirty check, not an integrity check. No image decoding or hashing here. */
+    /** Immutable attachments: stat only for dirty checks, hash when backing up or merging. */
     static synchronized String revision(Context c)throws IOException{
         try{
             Store db=new Store(c);Book book=snapshot(db,true);book.created=0;book.prefs.remove("last");
-            for(Song s:book.songs)for(Page p:s.pages)p.digest=ByteBuffer.allocate(16).putLong(p.file.length()).putLong(p.file.lastModified()).array();
+            for(Song s:book.songs){
+                for(Page p:s.pages)p.digest=p.stamp();
+                if(s.original!=null)s.original.digest=s.original.stamp();
+            }
             MessageDigest md=hash();try(DataOutputStream out=new DataOutputStream(new java.security.DigestOutputStream(SINK,md))){book.encode(out);}
             return Base64.getEncoder().encodeToString(md.digest());
         }catch(RuntimeException e){throw io(e);}
@@ -242,31 +288,40 @@ final class LibraryArchive {
         @Override public void write(int b)throws IOException{if(--remaining<0)throw limit();out.write(b);}
         @Override public void write(byte[] b,int off,int n)throws IOException{if((remaining-=n)<0)throw limit();out.write(b,off,n);}
     }
-    private static byte[] copyImage(InputStream in,OutputStream out,long size,long crc)throws IOException{
-        if(size<=0||size>MAX_IMAGE)throw limit();
+    private static byte[] copyAttachment(InputStream in,OutputStream out,long size,long crc,Attachment item)throws IOException{
+        if(size<=0||size>item.max)throw limit();
+        if(item instanceof Original)check(size==((Original)item).length);
         byte[] data=new byte[32768];MessageDigest digest=hash();CRC32 sum=new CRC32();long count=0;
         for(int n;(n=in.read(data))!=-1;){
             if((count+=n)>size)throw limit();digest.update(data,0,n);sum.update(data,0,n);out.write(data,0,n);
         }
         check(count==size&&(crc<0||sum.getValue()==crc));return digest.digest();
     }
-    private static byte[] localImage(Page page,OutputStream out)throws IOException{
-        try(InputStream in=new FileInputStream(page.file)){return copyImage(in,out,page.file.length(),-1);}
+    private static byte[] localAttachment(Attachment item,OutputStream out)throws IOException{
+        try(InputStream in=Files.newInputStream(item.file.toPath(),LinkOption.NOFOLLOW_LINKS)){
+            return copyAttachment(in,out,item.file.length(),-1,item);
+        }
+    }
+    private static void storeAttachment(ZipOutputStream zip,Attachment item)throws IOException{
+        zip.putNextEntry(new ZipEntry(item.entry));item.digest=localAttachment(item,zip);zip.closeEntry();
     }
     static synchronized void write(Context c,File dest)throws IOException{
         File tmp=null;
         try{
             Store db=new Store(c);recoverPending(db);Book b=snapshot(db,true);
             File output=dest.getAbsoluteFile();
-            check(!output.getCanonicalFile().equals(db.journal.getCanonicalFile()));
-            for(Song s:b.songs)for(Page p:s.pages)check(!p.file.getCanonicalFile().equals(output.getCanonicalFile()));
+            File canonical=output.getCanonicalFile();
+            check(!canonical.equals(db.journal.getCanonicalFile()));
+            check(!output.getName().endsWith(".original")&&!canonical.getName().endsWith(".original"));
+            for(Song s:b.songs)for(Page p:s.pages)check(!p.file.getCanonicalFile().equals(canonical));
             tmp=File.createTempFile("vm-archive-",".tmp",output.getParentFile());
             try(FileOutputStream fos=new FileOutputStream(tmp);ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(fos))){
                 zip.setLevel(Deflater.BEST_SPEED);
-                for(Song s:b.songs)for(Page p:s.pages){
-                    zip.putNextEntry(new ZipEntry(photoName(p.number)));p.digest=localImage(p,zip);zip.closeEntry();
+                for(Song s:b.songs){
+                    for(Page p:s.pages)storeAttachment(zip,p);
+                    if(s.original!=null)storeAttachment(zip,s.original);
                 }
-                zip.putNextEntry(new ZipEntry(b.hasCatalog()?INDEX2:INDEX));DataOutputStream data=new DataOutputStream(new Budget(zip,MAX_INDEX));
+                zip.putNextEntry(new ZipEntry(b.index()));DataOutputStream data=new DataOutputStream(new Budget(zip,MAX_INDEX));
                 b.encode(data);data.flush();zip.closeEntry();zip.finish();zip.flush();fos.getFD().sync();
             }
             // Never replace a previous known-good backup with an unreadable one.
@@ -284,7 +339,7 @@ final class LibraryArchive {
             long n=in.length();if(n>MAX_TOTAL+MAX_INDEX+4*MIB)throw limit();check(n>22);
             byte[] end=new byte[22];in.seek(n-22);in.readFully(end);
             check(le32(end,0)==0x06054b50L&&le32(end,4)==0&&le16(end,20)==0);
-            int count=bound(le16(end,10),MAX_PAGES+1);check(count>0&&le16(end,8)==count);
+            int count=bound(le16(end,10),MAX_PAGES+MAX_SONGS+1);check(count>0&&le16(end,8)==count);
             long len=le32(end,12);check(len<=2*MIB&&len+le32(end,16)==n-22);
             return count;
         }
@@ -324,8 +379,9 @@ final class LibraryArchive {
         else if(key.equals("serial"))bound(Integer.parseInt(value),1000000000);
         else check("true".equals(value)||"false".equals(value));
     }
-    private static Book decode(DataInputStream in,boolean extended)throws IOException,JSONException{
-        check(in.readInt()==(extended?MAGIC2:MAGIC));Book b=new Book();b.created=in.readLong();check(b.created>0);
+    private static Book decode(DataInputStream in,int version)throws IOException,JSONException{
+        boolean extended=version!=MAGIC;
+        check(in.readInt()==version);Book b=new Book();b.created=in.readLong();check(b.created>0);
         int settings=bound(in.readInt(),SETTINGS.length);
         for(int i=0;i<settings;i++){
             String key=text(in,32),value=text(in,128);validatePreference(key,value);check(b.prefs.put(key,value)==null);
@@ -339,11 +395,18 @@ final class LibraryArchive {
             s.grade=bound(in.readInt(),10);s.score=text(in,4*MIB);score(s.score);s.draft=text(in,8*MIB);draft(s.draft);
             int photos=bound(in.readInt(),MAX_PAGES-b.photos);
             for(int j=0;j<photos;j++){
-                Page p=new Page();p.start=in.readInt();p.size=in.readInt();check(p.start>=-1&&p.start<=4096&&p.size>=-1&&p.size<=4096);
-                p.digest=new byte[32];in.readFully(p.digest);p.number=b.photos++;s.pages.add(p);
+                Page p=new Page(b.photos++);p.start=in.readInt();p.size=in.readInt();check(p.start>=-1&&p.start<=4096&&p.size>=-1&&p.size<=4096);
+                p.digest=new byte[32];in.readFully(p.digest);s.pages.add(p);
             }
             if(extended){
                 String raw=text(in,MAX_META);if(!raw.isEmpty())b.setCatalog(s,raw,true);
+            }
+            if(version==MAGIC3){
+                int length=bound(in.readInt(),MAX_ORIGINAL);
+                if(length>0){
+                    s.original=new Original(b.originals++,length);
+                    s.original.digest=new byte[32];in.readFully(s.original.digest);
+                }
             }
             b.songs.add(s);
         }
@@ -351,45 +414,52 @@ final class LibraryArchive {
     }
     private static Book read(ZipFile zip,int count)throws IOException,JSONException{
         check(zip.size()==count);Enumeration<? extends ZipEntry> entries=zip.entries();Set<String> seen=new HashSet<>();
+        int version=0;ZipEntry index=null;
         long total=0;while(entries.hasMoreElements()){
             ZipEntry e=entries.nextElement();String k=e.getName();check(seen.add(k)&&!e.isDirectory());
             check(e.getMethod()==ZipEntry.DEFLATED||e.getMethod()==ZipEntry.STORED);
             check(e.getSize()>0&&e.getCompressedSize()>0&&e.getCrc()>=0);
-            if(INDEX.equals(k)||INDEX2.equals(k)){if(e.getSize()>MAX_INDEX)throw limit();}
-            else{
-                check(k.matches("photos/[0-9]{1,4}\\.jpg"));
-                if(e.getSize()>MAX_IMAGE||(total+=e.getSize())>MAX_TOTAL)throw limit();
+            if(INDEX.equals(k)||INDEX2.equals(k)||INDEX3.equals(k)){
+                check(index==null);index=e;version=INDEX.equals(k)?MAGIC:INDEX2.equals(k)?MAGIC2:MAGIC3;
+                if(e.getSize()>MAX_INDEX)throw limit();
+            }else{
+                boolean original=k.matches("originals/(0|[1-9][0-9]{0,3})\\.bin");
+                check(original||k.matches("photos/(0|[1-9][0-9]{0,3})\\.jpg"));
+                if(e.getSize()>(original?MAX_ORIGINAL:MAX_IMAGE)||(total+=e.getSize())>MAX_TOTAL)throw limit();
             }
         }
-        boolean extended=seen.contains(INDEX2);check(extended!=seen.contains(INDEX));
-        ZipEntry index=zip.getEntry(extended?INDEX2:INDEX);check(index!=null);Book book;
+        check(index!=null);Book book;
+        final long indexSize=index.getSize();
         CRC32 crc=new CRC32();
         try(InputStream stream=zip.getInputStream(index)){
             InputStream limited=new FilterInputStream(stream){
-                private long left=index.getSize();
+                private long left=indexSize;
                 public int read(byte[] b,int off,int len)throws IOException{
                     int n=super.read(b,off,(int)Math.min(len,left+1));
                     if(n>0&&(left-=n)<0)throw limit();if(n<0)check(left==0);return n;
                 }
             };
-            book=decode(new DataInputStream(new CheckedInputStream(new BufferedInputStream(limited),crc)),extended);
+            book=decode(new DataInputStream(new CheckedInputStream(new BufferedInputStream(limited),crc)),version);
         }
-        check(crc.getValue()==index.getCrc()&&book.photos+1==count);
+        check(crc.getValue()==index.getCrc()&&book.photos+book.originals+1==count);
+        for(Song s:book.songs)if(s.original!=null)verifyAttachment(zip,s.original,SINK);
         for(Song s:book.songs)for(Page p:s.pages){
-            verifyImage(zip,p,SINK);
+            verifyAttachment(zip,p,SINK);
             // Bound decoded image memory, not just compressed file size. Existing
             // imports are downsampled to a maximum side of about 3000 pixels.
             BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
-            try(InputStream in=zip.getInputStream(zip.getEntry(photoName(p.number)))){
+            try(InputStream in=zip.getInputStream(zip.getEntry(p.entry))){
                 BitmapFactory.decodeStream(in,null,o);
             }
             if(o.outWidth>8192||o.outHeight>8192||(long)o.outWidth*o.outHeight>16000000L)throw limit();
         }
         return book;
     }
-    private static void verifyImage(ZipFile zip,Page p,OutputStream out)throws IOException{
-        ZipEntry e=zip.getEntry(photoName(p.number));check(e!=null);
-        try(InputStream in=zip.getInputStream(e)){check(Arrays.equals(p.digest,copyImage(in,out,e.getSize(),e.getCrc())));}
+    private static void verifyAttachment(ZipFile zip,Attachment item,OutputStream out)throws IOException{
+        ZipEntry e=zip.getEntry(item.entry);check(e!=null);
+        try(InputStream in=zip.getInputStream(e)){
+            check(Arrays.equals(item.digest,copyAttachment(in,out,e.getSize(),e.getCrc(),item)));
+        }
     }
     static synchronized Info inspect(Context c,File file)throws IOException{
         try{int n=preflight(file);try(ZipFile zip=new ZipFile(file)){return read(zip,n).info();}}
@@ -404,7 +474,8 @@ final class LibraryArchive {
         final Map<String,Object> publish=new HashMap<>();
     }
     private static boolean available(Store db,Set<String> ids,Set<String> paths,String id,int pages){
-        if(ids.contains(id)||db.scores.contains(id)||db.drafts.contains(id))return false;
+        if(ids.contains(id)||db.scores.contains(id)||db.drafts.contains(id)
+                ||!Files.notExists(db.original(id).toPath(),LinkOption.NOFOLLOW_LINKS))return false;
         for(int j=0;j<Math.max(1,pages);j++){
             File target=db.image(id,j);
             if(paths.contains(target.getName())||Files.exists(target.toPath(),LinkOption.NOFOLLOW_LINKS))return false;
@@ -444,7 +515,8 @@ final class LibraryArchive {
         mergeNames(plan,current,BOOKS,current.books,incoming.books);
         mergeNames(plan,current,LISTS,current.lists,incoming.lists);
         for(Song local:current.songs){
-            for(Page p:local.pages)p.digest=localImage(p,SINK);
+            for(Page p:local.pages)p.digest=localAttachment(p,SINK);
+            if(local.original!=null)local.original.digest=localAttachment(local.original,SINK);
             String value=local.fingerprint();existing.put(local.key,value);
             byContent.computeIfAbsent(value,k->new ArrayList<>()).add(local.key);
         }
@@ -474,6 +546,7 @@ final class LibraryArchive {
                 Page p=s.pages.get(j);p.file=db.image(id,j);paths.add(p.file.getName());
                 plan.publish.put("pageStart:"+id+":"+j,p.start);plan.publish.put("pageSize:"+id+":"+j,p.size);
             }
+            if(s.original!=null)s.original.file=db.original(id);
             s.key=id;plan.add.add(s);
         }
         // Keep device preferences and selection. Seed only missing settings; never
@@ -505,8 +578,13 @@ final class LibraryArchive {
         File tmp=File.createTempFile(".vm-journal-",".tmp",db.dir);
         try{
             try(FileOutputStream stream=new FileOutputStream(tmp);DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream))){
-                out.writeInt(MAGIC);text(out,plan.token);out.writeInt(plan.add.size());
-                for(Song s:plan.add){text(out,s.key);out.writeInt(s.pages.size());}
+                boolean originals=false;
+                for(Song s:plan.add)if(s.original!=null){originals=true;break;}
+                out.writeInt(originals?MAGIC3:MAGIC);text(out,plan.token);out.writeInt(plan.add.size());
+                for(Song s:plan.add){
+                    text(out,s.key);out.writeInt(s.pages.size());
+                    if(originals)out.writeBoolean(s.original!=null);
+                }
                 out.flush();stream.getFD().sync();
             }
             Files.move(tmp.toPath(),db.journal.toPath(),StandardCopyOption.ATOMIC_MOVE);
@@ -519,13 +597,18 @@ final class LibraryArchive {
     private static void recoverPending(Store db,Set<File> created)throws IOException{
         if(!db.journal.exists())return;
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(db.journal)))){
-            check(in.readInt()==MAGIC);String token=text(in,128);
+            int version=in.readInt();check(version==MAGIC||version==MAGIC3);String token=text(in,128);
             if(!token.equals(db.library.getString(TOKEN,""))){
                 SharedPreferences.Editor scores=db.scores.edit(),drafts=db.drafts.edit();
                 int count=bound(in.readInt(),MAX_SONGS),remaining=MAX_PAGES;
                 for(int i=0;i<count;i++){
                     String id=text(in,128);id(id);int pages=bound(in.readInt(),remaining);remaining-=pages;
+                    boolean hasOriginal=version==MAGIC3&&bound(in.readUnsignedByte(),1)==1;
                     if(db.library.contains("name:"+id))continue;
+                    if(hasOriginal){
+                        File original=db.original(id);
+                        if(created==null||created.contains(original))Files.deleteIfExists(original.toPath());
+                    }
                     for(int j=0;j<pages;j++){
                         File image=db.image(id,j);
                         if(created==null||created.contains(image))Files.deleteIfExists(image.toPath());
@@ -537,6 +620,13 @@ final class LibraryArchive {
         }
         Files.deleteIfExists(db.journal.toPath());
     }
+    private static void installAttachment(ZipFile zip,Attachment item,Set<File> created)throws IOException{
+        // Atomically create and open the file. Never truncate an existing path,
+        // even when another writer claimed it after restore planning.
+        try(FileChannel out=FileChannel.open(item.file.toPath(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)){
+            created.add(item.file);verifyAttachment(zip,item,Channels.newOutputStream(out));out.force(true);
+        }
+    }
     private static int install(Store db,ZipFile zip,Plan plan)throws IOException{
         if(plan.add.isEmpty()&&plan.publish.isEmpty())return 0;
         Map<String,?> old=db.library.getAll();plan.publish.put(TOKEN,plan.token);
@@ -545,15 +635,8 @@ final class LibraryArchive {
         Set<File> created=new HashSet<>();journal(db,plan);boolean publishing=false;
         try{
             for(Song s:plan.add){
-                for(Page p:s.pages){
-                    // CREATE_NEW protects existing local files even if another caller
-                    // unexpectedly adds a file between planning and publication.
-                    if(!p.file.createNewFile())throw bad();
-                    created.add(p.file);
-                    try(FileOutputStream out=new FileOutputStream(p.file)){
-                        verifyImage(zip,p,out);out.getFD().sync();
-                    }
-                }
+                for(Page p:s.pages)installAttachment(zip,p,created);
+                if(s.original!=null)installAttachment(zip,s.original,created);
                 scores.putString(s.key,s.score);if(!s.draft.isEmpty())drafts.putString(s.key,s.draft);
             }
             commit(scores);commit(drafts);publishing=true;commit(library);

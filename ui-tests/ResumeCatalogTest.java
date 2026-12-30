@@ -74,16 +74,16 @@ public class ResumeCatalogTest {
     }
     @Test public void newMenuAndSelectedBookAreSeparateFromFileTools(){
         library.edit().putStringSet("catalogBooks",Collections.singleton("Studies")).apply();
-        a.newFromCatalog("Studies");assertEquals(4,dialog().getListView().getCount());
-        dialog().getListView().performItemClick(null,0,0);idle();
+        a.newFromCatalog("Studies");assertEquals(2,dialog().getListView().getCount());
+        dialog().getListView().performItemClick(null,1,1);idle();
         Spinner book=dialog().getWindow().getDecorView().findViewWithTag("importBook");
         assertEquals("Studies",book.getSelectedItem());click(AlertDialog.BUTTON_POSITIVE);
         CatalogStore.Item item=new CatalogStore.Item(library,a.id);assertEquals(3,item.src);assertEquals("Studies",item.book);
-        a.filesFromCatalog("scale");assertEquals("scale",a.id);assertEquals(9,dialog().getListView().getCount());dialog().dismiss();
+        a.filesFromCatalog("scale");assertEquals("scale",a.id);assertEquals(8,dialog().getListView().getCount());dialog().dismiss();
     }
     @Test public void returningFromXmlPickerAfterRecreationRetainsOnlyThatImportsBook()throws Exception{
         library.edit().putStringSet("catalogBooks",Collections.singleton("Scales")).apply();
-        a.newFromCatalog("Scales");dialog().getListView().performItemClick(null,3,3);idle();
+        a.newFromCatalog("Scales");dialog().getListView().performItemClick(null,0,0);idle();
         controller.recreate();a=controller.get();
         android.os.Bundle state=new android.os.Bundle();a.files.saveImport(state);
         LibraryFiles files=new LibraryFiles(a,library,score(),Runnable::run);files.restoreImport(state);

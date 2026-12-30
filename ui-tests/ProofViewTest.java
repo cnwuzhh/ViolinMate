@@ -1,7 +1,6 @@
 package org.violinmate;
 
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.os.Looper;
@@ -9,7 +8,6 @@ import android.view.MotionEvent;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.junit.Rule;
@@ -28,7 +26,16 @@ import static org.junit.Assert.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ProofViewTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
-    private final File sample = new File("samples/Etude.png");
+    private File sample;
+    @org.junit.Before public void reference()throws Exception{
+        sample=temp.newFile("reference.png");
+        Bitmap page=Bitmap.createBitmap(1440,820,Bitmap.Config.ARGB_8888);
+        page.eraseColor(Color.WHITE);
+        android.graphics.Paint pen=new android.graphics.Paint();pen.setColor(Color.BLACK);
+        new Canvas(page).drawRect(350,150,600,350,pen);
+        try(FileOutputStream out=new FileOutputStream(sample)){assertTrue(page.compress(Bitmap.CompressFormat.PNG,100,out));}
+        page.recycle();
+    }
 
     private static Object field(ProofView view, String name) throws Exception {
         Field f = ProofView.class.getDeclaredField(name);
@@ -50,54 +57,17 @@ public class ProofViewTest {
         return pixels;
     }
 
-    @Test public void coordinatesMatchImportAfterInternalReduction() {
-        Bitmap page = BitmapFactory.decodeFile(sample.getPath());
-        assertNotNull(page);
-        Bitmap doubled = Bitmap.createScaledBitmap(page,2880,1640,true);
-        List<Scan.Head> found = Scan.locate(doubled);
-        int[] notes = Scan.recognize(doubled);
-        assertEquals(16,found.size());
-        assertEquals(notes.length,found.size());
-        for (int i=0;i<notes.length;i++) {
-            Scan.Head h = found.get(i);
-            assertEquals(notes[i],h.pitch);
-            assertEquals(500+300*(i%8),h.x,5);
-            assertEquals(i<8?600:1290,h.bottom,3);
-            assertEquals(60,h.gap,2);
-        }
-        assertFalse(doubled.isRecycled());
-        assertTrue(Scan.locate(null).isEmpty());
-        page.recycle(); doubled.recycle();
-    }
-
-    @Test public void photoAndIndicesAreIndependentAndFallbackFitsPage() throws Exception {
-        ProofView v=create();
-        v.load(sample);
-        v.locate(2,0,3);
-        await(v);
-        Bitmap image = (Bitmap)field(v,"image");
-        assertNotNull(image);
-        float zoom=(float)field(v,"scale");
-        assertTrue(zoom>.5f);
-        float dx=(float)field(v,"dx"), dy=(float)field(v,"dy");
+    @Test public void originalPixelsFitAndCenterWithoutOverlays()throws Exception{
+        ProofView v=create();v.load(sample);await(v);
+        Bitmap image=(Bitmap)field(v,"image");assertNotNull(image);
+        assertEquals(.5f,(float)field(v,"scale"),.001f);
         Bitmap rendered=draw(v);
-        int current=rendered.getPixel(Math.round(550*zoom+dx),Math.round(270*zoom+dy));
-        assertTrue(Color.green(current)>Color.red(current));
-        int band=rendered.getPixel(Math.round(400*zoom+dx),Math.round(227*zoom+dy));
-        assertTrue(Color.red(band)>Color.blue(band));
-        v.locate(12,12,15);
-        assertTrue((float)field(v,"dy")<dy);
-        v.locate(7,6,9); // the inclusive span crosses a system break
-        draw(v);
-        v.locate(12,-1,-1);
-        draw(v);
-        v.locate(Integer.MAX_VALUE,-1,Integer.MAX_VALUE);
-        assertEquals(.5f,(float)field(v,"scale"),.001f);
-        v.locate(-1,-1,-1);
-        assertEquals(.5f,(float)field(v,"scale"),.001f);
-        v.release();
-        assertFalse(image.isRecycled());
-        assertNull(field(v,"image"));
+        assertEquals(Color.BLACK,rendered.getPixel(220,100));
+        assertEquals(Color.WHITE,rendered.getPixel(140,100));
+        v.layout(0,0,360,410);
+        assertEquals(.25f,(float)field(v,"scale"),.001f);
+        assertEquals(102.5f,(float)field(v,"dy"),.001f);
+        v.release();assertFalse(image.isRecycled());assertNull(field(v,"image"));
     }
 
     private static void touch(ProofView v,int action,int t,float... xs) {
@@ -123,9 +93,9 @@ public class ProofViewTest {
         touch(v,MotionEvent.ACTION_MOVE,50,150);
         touch(v,MotionEvent.ACTION_UP,60,150);
         assertTrue((float)field(v,"dx")>dx);
-        v.load(sample);v.locate(14,12,15);
+        v.load(sample);
         assertEquals(zoom,(float)field(v,"scale"),.001f);
-        v.resetZoom();assertTrue((float)field(v,"scale")>zoom);
+        v.resetZoom();assertEquals(.5f,(float)field(v,"scale"),.001f);
         v.release();
     }
 
@@ -134,9 +104,9 @@ public class ProofViewTest {
         Bitmap wide=Bitmap.createBitmap(7200,320,Bitmap.Config.RGB_565);wide.eraseColor(Color.WHITE);
         try(FileOutputStream out=new FileOutputStream(file)){assertTrue(wide.compress(Bitmap.CompressFormat.PNG,100,out));}
         wide.recycle();
-        v.load(sample);v.load(file);v.locate(3,0,5);await(v);
+        v.load(sample);v.load(file);await(v);
         assertTrue(((Bitmap)field(v,"image")).getWidth()<=3000);
-        assertTrue(((List<?>)field(v,"heads")).isEmpty());draw(v);
+        assertEquals(Color.WHITE,draw(v).getPixel(360,205));
         v.load(temp.newFile());await(v);assertNull(field(v,"image"));draw(v);
         v.load(sample);v.release();v.release();await(v);assertNull(field(v,"image"));
         v.load(sample);await(v);assertNotNull(field(v,"image"));

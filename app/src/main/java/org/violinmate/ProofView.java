@@ -16,8 +16,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 import java.io.File;
-import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -33,8 +31,6 @@ public final class ProofView extends View {
     private volatile long generation;
     private File file;
     private Bitmap image;
-    private List<Scan.Head> heads = Collections.emptyList();
-    private int index = -1, first = -1, last = -1;
     private String status = tr("暂无原图", "No source image");
     private float scale = 1, dx, dy;
     private float lastX, lastY;
@@ -63,7 +59,7 @@ public final class ProofView extends View {
         pinch.setQuickScaleEnabled(false);
     }
 
-    /** A different file starts with no location. locate() may follow immediately. */
+    /** Switching images fits the new page. Refreshes of the same page retain the user's zoom. */
     public void load(File photo) {
         if (photo != null && photo.equals(file)) return;
         release();
@@ -74,8 +70,6 @@ public final class ProofView extends View {
         READER.execute(() -> {
             if (request != generation) return;
             Bitmap decoded = decode(photo);
-            List<Scan.Head> found = request == generation && decoded != null
-                    ? Scan.locate(decoded) : Collections.emptyList();
             UI.post(() -> {
                 if (request != generation) {
                     // Never published to a Canvas, so safe to recycle immediately.
@@ -83,7 +77,6 @@ public final class ProofView extends View {
                     return;
                 }
                 image = decoded;
-                heads = found;
                 if (decoded == null) {
                     file = null; // permit retry of this path
                     status = tr("原图不可用", "Source image unavailable");
@@ -96,8 +89,7 @@ public final class ProofView extends View {
     static Bitmap decode(File photo) {
         try {
             if (!photo.isFile()) return null;
-            // LibraryFiles stores upright JPEGs from Photo.read. Keep their original
-            // sampling grid so the shared recognizer sees the same size at import.
+            // Decode only the local reference page, bounding the bitmap allocation.
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(photo.getPath(), opts);
@@ -113,44 +105,16 @@ public final class ProofView extends View {
         }
     }
 
-    /** Page-local, zero based, inclusive indices; never guess a missing note. */
-    public void locate(int noteIndexOnPage, int firstNoteInBarOnPage, int lastNoteInBarOnPage) {
-        index = noteIndexOnPage;
-        first = firstNoteInBarOnPage;
-        last = lastNoteInBarOnPage;
-        if (!manual) resetZoom();
-        else invalidate();
-    }
-
-    private boolean selected() { return index >= 0 && index < heads.size(); }
-    private boolean validBar() { return first >= 0 && first <= index && index <= last && last < heads.size(); }
-
     private float fitScale() {
         return Math.min((float) getWidth() / image.getWidth(), (float) getHeight() / image.getHeight());
     }
 
-    /** Follow the current note again, or fit the entire photo if no location is known. */
+    /** Return to an overview of the entire reference image. */
     public void resetZoom() {
         manual = false;
         if (image != null && getWidth() > 0 && getHeight() > 0) {
             scale = fitScale();
             dx = dy = 0;
-            if (selected()) {
-                Scan.Head h = heads.get(index);
-                int a = index, b = index;
-                if (validBar()) {
-                    while (a > first && heads.get(a - 1).bottom == h.bottom) a--;
-                    while (b < last && heads.get(b + 1).bottom == h.bottom) b++;
-                }
-                float left = heads.get(a).x, right = heads.get(b).x;
-                float top = Math.min(h.bottom - 4 * h.gap, h.y) - 2.5f * h.gap;
-                float bottom = Math.max(h.bottom, h.y) + 2.5f * h.gap;
-                float wanted = Math.min(getHeight() / (bottom - top),
-                        getWidth() / Math.max(right - left + 5 * h.gap, 14 * h.gap));
-                scale = Math.max(scale, Math.min(wanted, Math.max(5, scale * 10)));
-                dx = (getWidth() - (left + right) * scale) / 2;
-                dy = (getHeight() - (top + bottom) * scale) / 2;
-            }
             constrain();
         }
         invalidate();
@@ -188,39 +152,6 @@ public final class ProofView extends View {
         box.set(0, 0, image.getWidth(), image.getHeight());
         ink.setColor(0xffffffff);
         canvas.drawBitmap(image, null, box, ink);
-        if (selected()) {
-            if (validBar()) {
-                // Draw separate bands for a bar spanning a line break, never a box
-                // over the intervening whitespace or unrelated notes on either line.
-                for (int a = first; a <= last;) {
-                    Scan.Head h = heads.get(a);
-                    float gap = h.gap, top = h.bottom - 4 * gap, bottom = h.bottom;
-                    int b = a;
-                    while (b <= last && heads.get(b).bottom == h.bottom) {
-                        float y = heads.get(b++).y;
-                        top = Math.min(top, y);
-                        bottom = Math.max(bottom, y);
-                    }
-                    float l = h.x - 1.25f * gap, r = heads.get(b - 1).x + 1.25f * gap;
-                    if (a > 0 && heads.get(a - 1).bottom == h.bottom)
-                        l = Math.max(l, (heads.get(a - 1).x + h.x) / 2);
-                    if (b < heads.size() && heads.get(b).bottom == h.bottom)
-                        r = Math.min(r, (heads.get(b - 1).x + heads.get(b).x) / 2);
-                    box.set(l, top - 1.35f * gap, r, bottom + 1.35f * gap);
-                    ink.setColor(0x44ffbf25);
-                    canvas.drawRoundRect(box, gap / 3, gap / 3, ink);
-                    a = b;
-                }
-            }
-            Scan.Head h = heads.get(index);
-            ink.setColor(0x5500a575);
-            canvas.drawCircle(h.x, h.y, h.gap, ink);
-            ink.setColor(0xff006854);
-            ink.setStyle(Paint.Style.STROKE);
-            ink.setStrokeWidth(Math.max(2 / scale, h.gap * .12f));
-            canvas.drawCircle(h.x, h.y, h.gap, ink);
-            ink.setStyle(Paint.Style.FILL);
-        }
         canvas.restore();
     }
 
@@ -264,9 +195,7 @@ public final class ProofView extends View {
         // RenderThread may still reference a displayed bitmap; drop it rather than
         // recycling behind a hardware display list.
         image = null;
-        heads = Collections.emptyList();
         file = null;
-        index = first = last = -1;
         manual = moving = false;
         status = tr("暂无原图", "No source image");
         invalidate();

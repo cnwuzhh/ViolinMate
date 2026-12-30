@@ -71,7 +71,7 @@ public class CatalogIdentityTest {
         assertEquals(behavior,a.getWindow().getInsetsController().getSystemBarsBehavior());
     }
     private String createWithTitle(String title){
-        a.newFromCatalog("");last().getListView().performItemClick(null,0,0);Shadows.shadowOf(Looper.getMainLooper()).idle();
+        a.newFromCatalog("");last().getListView().performItemClick(null,1,1);Shadows.shadowOf(Looper.getMainLooper()).idle();
         ViewGroup content=last().getWindow().getDecorView().findViewById(android.R.id.content);
         EditText input=firstInput(content);assertNotNull(input);input.setText(title);last().getButton(AlertDialog.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(title,a.rawTitle());return a.id;

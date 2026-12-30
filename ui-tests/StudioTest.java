@@ -44,6 +44,70 @@ public class StudioTest {
         assertEquals(11,score.firstOnPage(1));assertEquals(0,score.sourceAt(11));a.edit("undo");assertEquals(10,score.firstOnPage(1));
         a.edit("delete");a.finishEdit(true,Studio.PRACTICE);a.open("study03");assertEquals(9,score.firstOnPage(1));assertEquals(2,score.sourceAt(1));
     }
+    private void tap(String name){
+        Button b=find((View)score.getParent().getParent(),name);assertNotNull(name,b);b.performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+    }
+    private void selectReference(int choice,int count){
+        tap("原图");AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(count,dialog.getListView().getCount());
+        dialog.getListView().performItemClick(null,choice,choice);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+    }
+    private void assertPage(int page){
+        assertTrue(a.ui.proof.getContentDescription().toString().contains("第 "+page+" 页"));
+    }
+    @Test public void referencePagesAreIndependentOfBarsAndSurviveRotation()throws Exception{
+        a.getSharedPreferences("library",0).edit().putInt("photos:study03",2).apply();
+        score.select(2);a.navigate(Studio.PROOF);assertPage(1);
+        selectReference(1,2);assertPage(2);assertEquals(2,score.index());
+        tap("确认本节");assertEquals(1,score.barNumber(score.index()));assertPage(2);
+        controller.recreate();attach();assertEquals(Studio.PROOF,a.screen);assertPage(2);
+        tap("上节");assertEquals(0,score.barNumber(score.index()));assertPage(2);
+        int position=score.index();selectReference(0,2);assertPage(1);assertEquals(position,score.index());
+        tap("下节");tap("确认本节");tap("确认本节");tap("确认本节");
+        assertEquals(Studio.PRACTICE,a.screen);
+    }
+    @Test public void legacyPageAnchorsCanFollowOrRemainPinned(){
+        score.anchorPhotos(0,0,java.util.Arrays.asList(10,12));
+        a.getSharedPreferences("library",0).edit().putInt("photos:study03",2).apply();
+        a.navigate(Studio.PROOF);assertPage(1);tap("下节");tap("下节");assertPage(2);
+        selectReference(1,3);assertPage(1);assertEquals(10,score.index());
+        tap("下节");assertPage(1);selectReference(0,3);assertPage(2);
+    }
+    @Test public void legacyPageRangesAlsoWorkWithoutPerNoteAnchors(){
+        a.getSharedPreferences("library",0).edit().putInt("photos:study03",2)
+            .putInt("pageStart:study03:0",0).putInt("pageSize:study03:0",10)
+            .putInt("pageStart:study03:1",10).putInt("pageSize:study03:1",12).apply();
+        a.navigate(Studio.PROOF);assertPage(1);tap("下节");tap("下节");assertPage(2);
+        tap("上节");assertPage(1);
+    }
+    @Test public void noSourceOffersOnlyAttachmentOrCancel(){
+        String id=a.id;int[][] original=score.fullNotes();a.navigate(Studio.PROOF);
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("选择原图",dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertEquals("取消",dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getText().toString());
+        assertEquals(View.GONE,dialog.getButton(AlertDialog.BUTTON_NEUTRAL).getVisibility());
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();assertEquals(Studio.PRACTICE,a.screen);
+        assertEquals(id,a.id);assertArrayEquals(original,score.fullNotes());assertFalse(score.inSession());
+    }
+    @Test public void choosingReferenceOpensOnlyTheImagePicker(){
+        String id=a.id;int[][] original=score.fullNotes();a.navigate(Studio.PROOF);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        android.content.Intent request=Shadows.shadowOf(a).getNextStartedActivity();
+        assertNotNull(request);assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT,request.getAction());
+        assertEquals("image/*",request.getType());assertTrue(request.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,false));
+        assertEquals(id,a.id);assertArrayEquals(original,score.fullNotes());assertFalse(score.inSession());
+    }
+    @Test public void tieIsSeparateFromSlurAndOnlyEnabledForMatchingNotes(){
+        score.replace(new int[][]{{62,12},{62,12},{64,12}},4,4,0);a.navigate(Studio.EDIT);
+        View root=(View)score.getParent().getParent();Button tie=find(root,"延音线");assertNotNull(tie);assertTrue(tie.isEnabled());
+        tap("延音线");assertTrue(score.tied(0));assertEquals(0,score.fullNotes()[0][4]);assertTrue(find(root,"延音线").isSelected());
+        a.edit("undo");assertFalse(score.tied(0));
+        score.select(1);a.ui.update();assertFalse(find(root,"延音线").isEnabled());
+        score.select(2);a.ui.update();assertFalse(find(root,"延音线").isEnabled());
+    }
     @Test public void playbackKeepsStopReachable()throws Exception{
         a.demo(false);assertTrue(a.running);assertFalse(score.isEnabled());
         Button b=find((View)score.getParent().getParent(),"停止");assertNotNull(b);b.performClick();assertFalse(a.running);assertTrue(score.isEnabled());

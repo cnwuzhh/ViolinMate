@@ -48,7 +48,7 @@ final class CatalogStore {
             if(arr!=null)for(int i=0;i<arr.length();i++)lists.add(arr.optString(i));
         }
         String source(){
-            if(src==1)return tr("拍照识谱","Photo");
+            if(src==1)return tr("旧版图谱","Legacy image score");
             if(src==2)return "MusicXML";
             if(src==3)return tr("手工编谱","Manual");
             return preset(id)?tr("内置曲谱","Built-in"):tr("本地曲谱","Local");
@@ -69,15 +69,7 @@ final class CatalogStore {
         CatalogStore store=new CatalogStore(c);
         if(id!=null&&new Item(store.db,id).state==PROOF)store.change(Collections.singleton(id),m->m.state=LEARNING);
     }
-    static void setNumber(Context c,String id,int number){
-        if(number>0&&number<=999999)new CatalogStore(c).change(Collections.singleton(id),m->m.number=number);
-    }
     static void markProof(Context c,String id){new CatalogStore(c).change(Collections.singleton(id),m->m.state=PROOF);}
-    static void imported(Context c,String id,String book,int source){
-        CatalogStore store=new CatalogStore(c);
-        String dest=book!=null&&store.names(true).contains(book)?book:"";
-        store.change(Collections.singleton(id),m->{m.book=dest;m.src=source;m.state=source==1?PROOF:NEW;});
-    }
     static List<String> books(Context c){return new CatalogStore(c).names(true);}
     List<String> names(boolean book){
         ArrayList<String> result=new ArrayList<>(db.getStringSet(book?BOOKS:LISTS,Collections.emptySet()));
@@ -119,6 +111,13 @@ final class CatalogStore {
         SharedPreferences.Editor e=db.edit().putString("name:"+m.id,raw).putInt("grade:"+m.id,grade);
         m.write(e);e.apply();
     }
+    private static void copyFile(File src,File dst,List<File> created)throws IOException{
+        try(java.io.InputStream in=Files.newInputStream(src.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            java.io.OutputStream out=Files.newOutputStream(dst.toPath(),java.nio.file.StandardOpenOption.CREATE_NEW)){
+            created.add(dst);byte[] buffer=new byte[16384];
+            for(int n;(n=in.read(buffer))!=-1;)out.write(buffer,0,n);
+        }
+    }
     // Worker only. Copy the committed score (including ink and source anchors),
     // not an unfinished editing session. Publish the library entry last.
     String copy(String id,String title)throws IOException{
@@ -132,10 +131,14 @@ final class CatalogStore {
         try{
             SharedPreferences.Editor out=db.edit().putString("name:"+target,title).putInt("grade:"+target,db.getInt("grade:"+id,0)).putInt("photos:"+target,count);
             out.putString("catalog:"+target,db.getString("catalog:"+id,"{}"));
+            File original=new File(root,id+".original");
+            if(Files.exists(original.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)){
+                if(!Files.isRegularFile(original.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)||original.length()<1||original.length()>8*1024*1024)throw new IOException();
+                copyFile(original,new File(root,target+".original"),created);
+            }
             for(int i=0;i<count;i++){
                 String suffix=(i==0?"":"-"+i)+".jpg";
-                File dst=new File(root,target+suffix);created.add(dst);
-                Files.copy(new File(root,id+suffix).toPath(),dst.toPath());
+                copyFile(new File(root,id+suffix),new File(root,target+suffix),created);
                 for(String prefix:new String[]{"pageStart:","pageSize:"})if(db.contains(prefix+id+":"+i))
                     out.putInt(prefix+target+":"+i,db.getInt(prefix+id+":"+i,-1));
             }

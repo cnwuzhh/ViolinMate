@@ -108,7 +108,10 @@ public class Main extends Activity {
             int cursor=state.getInt("cursor");score.select(cursor);
             start=state.getInt("start",-1);end=state.getInt("end",-1);
             int restore=state.getInt("screen");
-            if(restore==PROOF&&files.count()>0)reviewPhoto(0);
+            if(restore==PROOF&&files.count()>0){
+                reviewPhoto(state.getInt("reviewPage",0));
+                ui.restoreReview(state);
+            }
             else if(restore==EDIT)navigate(EDIT);
             else if(restore==PHRASE)navigate(PHRASE);
             else if(state.getBoolean("quick")){score.beginSession();quick=true;}
@@ -174,8 +177,11 @@ public class Main extends Activity {
         if(editing()){leave(()->navigate(next));return;}
         if(next==PROOF){
             if(files.count()==0){
-                new AlertDialog.Builder(this).setTitle(tr("校对需要原图","Source image required")).setMessage(tr("这首曲谱没有原图。拍照或选择教材照片可新建识谱曲目；为本曲添加参考图可选「追加」后选择「只加原图」。","Take a photo or choose an image to create a new score. To add a reference to this score instead, choose Append, then Image only."))
-                    .setPositiveButton(tr("拍照","Camera"),(d,k)->files.camera(false)).setNegativeButton(tr("相册","Photos"),(d,k)->files.importPhoto()).setNeutralButton(tr("追加","Append"),(d,k)->files.more()).show();return;
+                new AlertDialog.Builder(this).setTitle(tr("关联原图","Attach source images"))
+                    .setMessage(tr("为当前曲目选择一张或多张原图，供逐小节对照。关联原图不会更改乐谱。",
+                            "Choose one or more images to compare with this score, bar by bar. Attaching images will not change the music."))
+                    .setPositiveButton(tr("选择原图","Choose images"),(d,k)->files.more())
+                    .setNegativeButton(tr("取消","Cancel"),null).show();return;
             }
             reviewPhoto(0);return;
         }
@@ -506,7 +512,9 @@ public class Main extends Activity {
         });
     }
     private void nextSound(){
-        int next=firstSound(score.index()<from||score.index()>to?from:score.index()+1);
+        int i=score.index();
+        if(i>=from&&i<=to)while(i<to&&score.tied(i))i++;
+        int next=firstSound(i<from||i>to?from:i+1);
         if(next<=to){score.select(next);hint(tr("下一音 · ","Next note · ")+TunerView.name(score.target()));return;}
         if(!loop){stop();score.select(from);hint(tr("已完成本段 · "+round+" 轮","Section complete · Round "+round));return;}
         round++;practiceTempo=Math.min(240,practiceTempo+speedStep);
@@ -530,6 +538,7 @@ public class Main extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle b){
         saveProgress();files.saveImport(b);
+        if(screen==PROOF)ui.saveReview(b);
         b.putBoolean("draftPending",draftPending);b.putBoolean("proofPending",proofPending);
         b.putInt("screen",screen);b.putBoolean("full",full);b.putBoolean("quick",quick);b.putBoolean("fold",fold);b.putBoolean("writing",writing);b.putInt("requested",requested);
         b.putString("id",id);b.putInt("cursor",score.index());b.putInt("start",start);b.putInt("end",end);b.putBoolean("loop",loop);super.onSaveInstanceState(b);
@@ -541,10 +550,12 @@ public class Main extends Activity {
     @Override protected void onDestroy(){CatalogScreen.release(this);CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
     private void help(){
         message(tr("琴伴 · 离线练习室","ViolinMate · Practice guide"),
-            tr("练习：点音定位，长按或点快改调整音高、指法和弓向。轻点空白处结束快改。点全屏只读谱。",
+            tr("曲库：导入 MusicXML 或 MXL 乐谱，或新建空谱。在「更多 → 文件、导入与导出」中导出乐谱或关联原图。",
+               "Library: Import MusicXML or MXL, or start a blank score. Use More → Files, import & export to export a score or attach source images.")
+            +"\n\n"+tr("练习：点音定位，长按或点快改调整音高、指法和弓向。轻点空白处结束快改。点全屏只读谱。",
                "Practice: Tap a note to start there. Hold it or tap Quick to change pitch, fingering or bowing. Tap a blank area to finish. Full screen is read-only.")
-            +"\n\n"+tr("编谱：上下拖动符头，点属性直接修改，完成才保存。手写时双指翻谱。校对：从曲库导入教材照片，逐小节核对原图。",
-               "Edit: Drag a notehead up or down or tap a property. Tap Done to save. In Ink mode, scroll with two fingers. Review: Import a photo from the library and check each bar against the original.")
+            +"\n\n"+tr("编谱：上下拖动符头，点属性直接修改，完成才保存。手写时双指翻谱。校对：为当前曲目关联原图，点「原图」换页，双指缩放、单指拖动，逐小节对照修改。",
+               "Edit: Drag a notehead up or down or tap a property. Tap Done to save. In Ink mode, scroll with two fingers. Review: Attach images to this score. Tap Source to switch pages, pinch to zoom and drag to pan. Compare and correct one bar at a time.")
             +"\n\n"+tr("调音：开启麦克风拉空弦，绿区为 ±5 音分，中线为目标音。",
                "Tuner: Turn on the mic and play an open string. The green zone is ±5 cents. Aim for the center line.")
             +"\n\n"+tr("跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区先示范后模仿，不评节奏。",

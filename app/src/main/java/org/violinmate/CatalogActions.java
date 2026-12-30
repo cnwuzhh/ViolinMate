@@ -36,7 +36,7 @@ final class CatalogActions {
     private void done(String message){close();c.clearSelection();c.refresh(true);if(message!=null)c.toast(message);}
     private boolean empty(Collection<String> ids){if(!ids.isEmpty())return false;c.toast(tr("请先勾选曲谱","Select scores first"));return true;}
     void add(){
-        List<String> choices=Arrays.asList(tr("新建曲谱 / 拍照 / 导入文件","New score / Scan / Import"),tr("新建教材","New book"),tr("新建练习单","New practice list"),tr("Nextcloud 同步与恢复","Nextcloud backup and restore"));
+        List<String> choices=Arrays.asList(tr("导入 MusicXML / MXL 或新建曲谱","Import MusicXML / MXL or create score"),tr("新建教材","New book"),tr("新建练习单","New practice list"),tr("Nextcloud 同步与恢复","Nextcloud backup and restore"));
         pick(tr("新建 / 导入","New / Import"),choices,i->{
             if(i==0){c.dismiss();a.newFromCatalog(c.filter==BOOK?c.book:"");}
             else if(i==3){CloudDialog.show(a);}
@@ -48,7 +48,7 @@ final class CatalogActions {
         Spinner g=a.spinner(p,tr("教材级别","Grade"),grades(true),c.grade<0?0:c.grade==0?1:c.grade-1);
         List<String> status=new ArrayList<>(Arrays.asList(states()));status.add(0,tr("全部状态","All statuses"));
         Spinner s=a.spinner(p,tr("练习状态","Status"),status.toArray(new String[0]),c.status+1);
-        Spinner src=a.spinner(p,tr("曲谱来源","Source"),new String[]{tr("所有来源","Any source"),tr("内置 / 本地","Built-in / Local"),tr("拍照识谱","Photo"),"MusicXML",tr("手工编谱","Manual")},c.source+1);
+        Spinner src=a.spinner(p,tr("曲谱来源","Source"),new String[]{tr("所有来源","Any source"),tr("内置 / 本地","Built-in / Local"),tr("旧版图谱","Legacy image score"),"MusicXML",tr("手工编谱","Manual")},c.source+1);
         Spinner order=a.spinner(p,tr("排序方式","Sort by"),new String[]{tr("默认 / 教材序号","Default / book order"),tr("级别从低到高","Grade"),tr("曲名","Title"),tr("最近打开","Last opened")},c.sort);
         p.addView(c.button(tr("清除筛选和排序","Reset filters and order"),()->{c.grade=c.status=c.source=-1;c.sort=0;close();c.clearSelection();c.refresh(false);},0));
         accept(tr("筛选与排序","Filter and sort"),p,tr("应用","Apply"),()->{
@@ -144,6 +144,7 @@ final class CatalogActions {
         info(p,tr("来源","Source"),m.source());info(p,tr("状态","Status"),states()[m.state]);
         info(p,tr("作曲家","Composer"),m.composer);info(p,tr("作品号","Opus"),m.op);info(p,tr("类型","Type"),m.kind);info(p,tr("标签","Tags"),m.tags);
         if(m.tempo>0)info(p,tr("练习速度","Tempo"),m.tempo+" BPM");
+        if(new java.io.File(a.getFilesDir(),m.id+".original").isFile())info(p,tr("原文件","Original"),tr("已保留 · 可导出","Kept · Exportable"));
         int photos=store.db.getInt("photos:"+m.id,0);if(photos>0)info(p,tr("原图","Photos"),String.valueOf(photos));
         TextView stats=c.text(tr("正在读取谱面…","Reading score…"),13,DIM,false);p.addView(stats);c.space(p,15);
         // Keep only a view reference for asynchronous rendering; never load the practice view here.
@@ -154,7 +155,7 @@ final class CatalogActions {
         action(p,tr("编辑曲目信息","Edit details"),()->edit(m),3);
         action(p,tr("加入练习单","Add to list"),()->chooseQueue(Collections.singleton(m.id)),3);
         if(m.lists.contains(c.queue))action(p,tr("移出：","Remove from: ")+listLabel(c.queue),()->membership(Collections.singleton(m.id),c.queue,false),0);
-        action(p,tr("续页 / 导出文件","Append / Export"),()->{c.dismiss();a.filesFromCatalog(m.id);},0);
+        action(p,tr("导出乐谱 / 关联原图","Export / Attach images"),()->{c.dismiss();a.filesFromCatalog(m.id);},0);
         action(p,tr("复制曲谱","Duplicate"),()->copy(m),0);
         action(p,tr("移至回收站","Move to trash"),()->trash(Collections.singleton(m.id),true),4);
     }

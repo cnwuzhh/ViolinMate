@@ -52,6 +52,14 @@ public class PlayerTest {
     }
 
     private static void score() {
+        // One sustained attack, but still advance the visual cursor at a tie.
+        Playback tied=new Playback(BANK,new int[][]{{69,12,1},{69,12}},120,4,4,true,false,false,0,1,0,1,0,440);
+        Playback held=new Playback(BANK,new int[][]{{69,24}},120,4,4,true,false,false,0,0,0,1,0,440);
+        assert java.util.Arrays.equals(read(tied,R),read(held,R));
+        assert tied.cursor(R/2-1)==0 && tied.cursor(R/2)==1;
+        Playback clipped=new Playback(BANK,new int[][]{{69,12,1},{69,12}},120,4,4,true,false,false,0,0,0,1,0,440);
+        Playback separate=new Playback(BANK,new int[][]{{69,12}},120,4,4,true,false,false,0,0,0,1,0,440);
+        assert java.util.Arrays.equals(read(clipped,R/2),read(separate,R/2));
         int[][] notes = {{71, 6}, {0, 6}, {69, 12}, {71, 12}};
         // 6/8, beat = eighth, 120 BPM. Six count-in clicks, one rest, one quarter note.
         Playback p = new Playback(BANK, notes, 120, 6, 8, false, false, false, 1, 2, 1, 1, 0, 440);

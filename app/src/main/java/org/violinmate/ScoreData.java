@@ -18,7 +18,7 @@ final class ScoreData {
         int pitch, ticks=QUARTER, bow, finger=-1, position, region, resume=69;
         // Local-only scan anchors survive insertion, deletion, undo and session restore.
         int photo=-1, source=-1;
-        boolean slur;
+        boolean slur,tie;
         // Explicit boundaries from the page are independent of bowing slurs.
         boolean beamNext;
         int boundary; // before note: +1 printed/forced, -1 suppressed, 0 automatic
@@ -37,6 +37,7 @@ final class ScoreData {
             if(row.length>7) resume=bound(row[7],1,127);
             if(row.length>9){photo=row[8];source=row[9];}
             if(row.length>11){boundary=bound(row[10],-1,1);join=bound(row[11],-1,1);}
+            if(row.length>12)tie=row[12]==1;
         }
         int[] row() { return new int[]{pitch,ticks,bow,finger,slur?1:0,position,region}; }
         boolean triplet() { return ticks==2||ticks==4||ticks==8||ticks==16||ticks==32; }
@@ -66,6 +67,19 @@ final class ScoreData {
     final ArrayList<Note> notes=new ArrayList<>();
     final ArrayList<Stroke> ink=new ArrayList<>();
     int beats=4,unit=4,fifths;
+    String movement="",tempoText="";
+    int sourceTempo; // MusicXML tempo is always in quarters/minute
+    void writeXml(java.io.OutputStream out,String title,String composer,String opus,int practiceBpm,boolean compressed)throws java.io.IOException{
+        MusicXml.Song meta=new MusicXml.Song();meta.composer=composer;meta.opus=opus;
+        meta.movement=movement;meta.tempoText=tempoText;
+        meta.tempo=sourceTempo>0?sourceTempo:(int)Math.round(practiceBpm*4.0/unit);
+        int size=notes.size();int[][] rows=new int[size][];int[] bars=new int[size];
+        boolean[] beams=new boolean[size];meta.ties=new boolean[size];
+        for(int i=0;i<size;i++){
+            Note n=notes.get(i);rows[i]=n.row();bars[i]=n.bar;beams[i]=n.beamNext;meta.ties[i]=n.tie;
+        }
+        MusicXml.write(out,title,rows,beats,unit,fifths,bars,beams,meta,compressed);
+    }
     void meter(int b,int u,int f) {
         beats=bound(b,1,64);
         unit=(u==1||u==2||u==4||u==8||u==16)?u:4;
@@ -119,6 +133,7 @@ final class ScoreData {
             n.beamNext=playablePair(i)&&bars[i+1]==n.bar&&Rhythm.connect(beats,unit,offset,n.ticks,times[i+1],n.join);
             offset+=n.ticks;
             if(!playablePair(i))n.slur=false;
+            if(!playablePair(i)||n.pitch!=notes.get(i+1).pitch)n.tie=false;
             if(n.bar!=bar) {
                 for(int j=0;j<alters.length;j++)alters[j]=key[j%7];
                 bar=n.bar;
@@ -147,9 +162,10 @@ final class ScoreData {
                 JSONArray row=new JSONArray();
                 for(int value:n.row())row.put(value);
                 row.put(n.resume);
-                boolean marked=n.boundary!=0||n.join!=0;
+                boolean marked=n.boundary!=0||n.join!=0||n.tie;
                 if(n.photo>=0||marked)row.put(n.photo).put(n.source);
                 if(marked)row.put(n.boundary).put(n.join);
+                if(n.tie)row.put(1);
                 data.put(row);
             }
             for(Stroke stroke:ink) {
@@ -157,8 +173,12 @@ final class ScoreData {
                 for(float point:stroke.xy)item.put(Math.round(point*10));
                 strokes.put(item);
             }
-            return new JSONObject().put("v",2).put("beats",beats).put("unit",unit).put("fifths",fifths)
-                    .put("notes",data).put("ink",strokes).toString();
+            JSONObject result=new JSONObject().put("v",2).put("beats",beats).put("unit",unit).put("fifths",fifths)
+                    .put("notes",data).put("ink",strokes);
+            if(!movement.isEmpty())result.put("movement",movement);
+            if(!tempoText.isEmpty())result.put("tempoText",tempoText);
+            if(sourceTempo>0)result.put("sourceTempo",sourceTempo);
+            return result.toString();
         } catch(JSONException impossible) { throw new IllegalStateException(impossible); }
     }
     static ScoreData decode(String data) throws JSONException {
@@ -175,10 +195,12 @@ final class ScoreData {
             JSONObject doc=new JSONObject(data);
             if(doc.getInt("v")!=2)throw new JSONException("Unknown score version");
             result.meter(doc.getInt("beats"),doc.getInt("unit"),doc.getInt("fifths"));
+            result.movement=doc.optString("movement","");result.tempoText=doc.optString("tempoText","");
+            result.sourceTempo=doc.optInt("sourceTempo",0);
             JSONArray rows=doc.getJSONArray("notes"),strokes=doc.getJSONArray("ink");
             for(int i=0;i<rows.length();i++) {
                 JSONArray row=rows.getJSONArray(i);
-                int[] values=new int[Math.min(12,row.length())];
+                int[] values=new int[Math.min(13,row.length())];
                 if(values.length==0) throw new JSONException("Empty note");
                 for(int j=0;j<values.length;j++)values[j]=row.getInt(j);
                 result.notes.add(new Note(values));

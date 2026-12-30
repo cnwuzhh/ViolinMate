@@ -64,7 +64,7 @@ public class BilingualStudioTest {
         activity.navigate(Studio.PHRASE);assertTrue(labels().contains("Listen"));
         activity.navigate(Studio.EDIT);activity.value("region",2);
         List<String> shown=labels();assertTrue(shown.contains("Bow · Upper half"));assertTrue(shown.contains("Down bow"));
-        assertTrue(shown.contains("Bar 1 · Note 1"));
+        assertTrue(shown.contains("Bar 1 · Note 1"));assertTrue(shown.contains("Tie next"));
         for(String s:shown)assertFalse(s,s.matches(".*[\\u4e00-\\u9fff].*"));
         activity.pickValue("region",ScoreData.REGIONS);AlertDialog region=ShadowAlertDialog.getLatestAlertDialog();
         assertEquals("Upper half",region.getListView().getAdapter().getItem(2));region.dismiss();
@@ -77,6 +77,18 @@ public class BilingualStudioTest {
         String[] tabs={"Books","Practice","Manage"};
         for(int i=0;i<tabs.length;i++)assertEquals(tabs[i],((TextView)catalog.findViewWithTag("catTab"+i)).getText().toString());
         library.dismiss();
+    }
+    @Test public void englishReviewExplainsAttachmentAndMusicXml(){
+        start("en");activity.open("study03");activity.navigate(Studio.PROOF);
+        AlertDialog request=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Choose images",request.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertEquals("Cancel",request.getButton(AlertDialog.BUTTON_NEGATIVE).getText().toString());
+        TextView message=request.findViewById(android.R.id.message);assertTrue(message.getText().toString().contains("will not change the music"));
+        request.dismiss();activity.more();AlertDialog more=ShadowAlertDialog.getLatestAlertDialog();
+        more.getListView().performItemClick(null,4,4);
+        TextView guide=ShadowAlertDialog.getLatestAlertDialog().findViewById(android.R.id.message);
+        assertTrue(guide.getText().toString().contains("Import MusicXML or MXL"));
+        assertTrue(guide.getText().toString().contains("Attach images to this score"));
     }
     @Test public void englishNarrowPhone(){english();}
     @Test @Config(qualifiers="en-rUS-w700dp-h360dp-land-mdpi") public void englishShortLandscape(){english();}

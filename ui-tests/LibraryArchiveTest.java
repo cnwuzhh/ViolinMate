@@ -44,6 +44,7 @@ public class LibraryArchiveTest {
         }
         SharedPreferences prefs(String k){return getSharedPreferences(k,0);}
         File image(String id,int page){return new File(dir,id+(page==0?"":"-"+page)+".jpg");}
+        File original(String id){return new File(dir,id+".original");}
         void song(String id,int pitch)throws Exception{
             ScoreData d=new ScoreData();ScoreData.Note n=new ScoreData.Note(new int[]{pitch,12,-1,2,0,2,1});n.photo=1;n.source=0;
             d.notes.add(n);d.prepare();ScoreData.Stroke line=new ScoreData.Stroke(0);line.add(1,2);line.add(3,4);d.ink.add(line);
@@ -300,5 +301,127 @@ public class LibraryArchiveTest {
         assertTrue(target.prefs(SCORE).getAll().isEmpty());assertEquals(0,target.dir.list().length);
         source.prefs(LIB).edit().putString(CAT,new JSONObject().put("lists",array.put("extra")).toString()).commit();
         assertThrows(IOException.class,()->LibraryArchive.write(source,zip));assertArrayEquals(valid,Files.readAllBytes(zip.toPath()));
+    }
+
+    private static final int ORIGINAL_LIMIT=8*1024*1024;
+    private static final byte[] XML="<score-partwise><!-- unmodeled --></score-partwise>\r\n".getBytes(StandardCharsets.UTF_8);
+    // Not a parseable archive. Restoration must treat even ZIP-looking bytes as inert data.
+    private static final byte[] BINARY={'P','K',3,4,0,-1,-3,0,12};
+    private static byte[] originalBytes(Device d,String id)throws IOException{return Files.readAllBytes(d.original(id).toPath());}
+    @Test public void mixedOriginalsKeepExactBytesAndExistingMetadata()throws Exception{
+        source.song("a",66);source.song("z",67);
+        source.prefs(LIB).edit().putInt("photos:a",0).commit();
+        Files.write(source.original("a").toPath(),BINARY);Files.write(source.original("z").toPath(),XML);
+        Files.write(source.original("orphan").toPath(),ONE);populate(true);
+        try(ZipFile z=new ZipFile(zip);DataInputStream in=new DataInputStream(z.getInputStream(z.getEntry("library.v3")))){
+            assertEquals(0x564d4103,in.readInt());assertNull(z.getEntry("library.v1"));assertNull(z.getEntry("library.v2"));
+            assertEquals(7,z.size());assertEquals(BINARY.length,z.getEntry("originals/0.bin").getSize());
+            assertEquals(XML.length,z.getEntry("originals/1.bin").getSize());
+        }
+        LibraryArchive.Info info=LibraryArchive.inspect(target,zip);assertEquals(3,info.songs);assertEquals(4,info.photos);
+        assertEquals(0,target.dir.list().length);assertEquals(3,LibraryArchive.restore(target,zip));
+        assertArrayEquals(BINARY,originalBytes(target,"a"));assertArrayEquals(XML,originalBytes(target,"z"));
+        assertFalse(target.original("orphan").exists());assertFalse(target.original("m").exists());
+        assertEquals(catalog(true),target.prefs(LIB).getString(CAT,null));assertFalse(target.prefs(LIB).contains("last"));
+        assertEquals(source.prefs(DRAFT).getAll(),target.prefs(DRAFT).getAll());assertEquals(0,LibraryArchive.restore(target,zip));
+    }
+    @Test public void originalsUpdateRevisionWithoutCatalogAndIgnoreOrphans()throws Exception{
+        String prior=LibraryArchive.revision(source);Files.write(source.original("unregistered").toPath(),ONE);
+        assertEquals(prior,LibraryArchive.revision(source));File file=source.original("m");Files.write(file.toPath(),XML);
+        String current=LibraryArchive.revision(source);assertNotEquals(prior,current);assertEquals(current,LibraryArchive.revision(source));
+        assertTrue(file.setLastModified(file.lastModified()-60000));assertNotEquals(current,LibraryArchive.revision(source));
+        LibraryArchive.write(source,zip);assertEquals(1,LibraryArchive.restore(target,zip));assertArrayEquals(XML,originalBytes(target,"m"));
+        assertFalse(target.prefs(LIB).contains(CAT));assertFalse(target.prefs(LIB).contains("last"));
+        assertTrue(file.delete());assertEquals(prior,LibraryArchive.revision(source));
+    }
+    @Test public void originalBytesDistinguishConflictsAndKeepSameNameUuidCopiesIndependent()throws Exception{
+        Device a=new Device();String first=UUID.randomUUID().toString(),second=UUID.randomUUID().toString();
+        a.song(first,62);a.song(second,62);target.song(first,62);
+        Files.write(a.original(first).toPath(),ONE);Files.write(a.original(second).toPath(),ONE);Files.write(target.original(first).toPath(),TWO);
+        LibraryArchive.write(a,zip);assertEquals(2,LibraryArchive.restore(target,zip));assertEquals(0,LibraryArchive.restore(target,zip));
+        Set<String> ids=new HashSet<>(target.prefs(SCORE).getAll().keySet());assertEquals(3,ids.size());
+        assertTrue(ids.remove(first));assertTrue(ids.contains(second));assertArrayEquals(TWO,originalBytes(target,first));
+        for(String key:ids)assertArrayEquals(ONE,originalBytes(target,key));
+        LibraryArchive.write(target,zip);assertEquals(1,LibraryArchive.restore(a,zip));assertEquals(0,LibraryArchive.restore(a,zip));
+    }
+    @Test public void untrackedOriginalIsReservedEvenWhenLegacyBackupHasNone()throws Exception{
+        for(boolean withOriginal:new boolean[]{false,true}){
+            Device d=new Device();Files.write(d.original("m").toPath(),ONE);
+            if(withOriginal){Files.write(source.original("m").toPath(),XML);LibraryArchive.write(source,zip);}
+            assertEquals(1,LibraryArchive.restore(d,zip));assertFalse(d.prefs(SCORE).contains("m"));
+            String copy=d.prefs(SCORE).getAll().keySet().iterator().next();assertArrayEquals(ONE,originalBytes(d,"m"));
+            if(withOriginal)assertArrayEquals(XML,originalBytes(d,copy));else assertFalse(d.original(copy).exists());
+            assertEquals(0,LibraryArchive.restore(d,zip));
+        }
+    }
+    @Test public void originalStreamLimitIncludesExactlyEightMiBAndRejectsNonRegularFiles()throws Exception{
+        File original=source.original("m");Files.write(original.toPath(),new byte[0]);
+        assertThrows(IOException.class,()->LibraryArchive.write(source,zip));
+        try(RandomAccessFile f=new RandomAccessFile(original,"rw")){f.setLength(ORIGINAL_LIMIT);}
+        LibraryArchive.write(source,zip);assertEquals(1,LibraryArchive.restore(target,zip));assertEquals(ORIGINAL_LIMIT,target.original("m").length());
+        assertThrows(IOException.class,()->LibraryArchive.write(source,original));assertEquals(ORIGINAL_LIMIT,original.length());
+        byte[] good=Files.readAllBytes(zip.toPath());try(RandomAccessFile f=new RandomAccessFile(original,"rw")){f.setLength(ORIGINAL_LIMIT+1);}
+        assertThrows(IOException.class,()->LibraryArchive.revision(source));assertThrows(IOException.class,()->LibraryArchive.write(source,zip));
+        assertTrue(original.delete());Files.createSymbolicLink(original.toPath(),source.image("m",0).toPath());
+        assertThrows(IOException.class,()->LibraryArchive.write(source,zip));assertArrayEquals(good,Files.readAllBytes(zip.toPath()));
+        Device other=new Device();Files.createSymbolicLink(other.original("m").toPath(),target.original("m").toPath());
+        assertEquals(1,LibraryArchive.restore(other,zip));assertFalse(other.prefs(SCORE).contains("m"));assertTrue(Files.isSymbolicLink(other.original("m").toPath()));
+    }
+    @Test public void originalsAndPhotosShareTheTotalBudget()throws Exception{
+        // Sparse fixtures: no bulk I/O is needed for a revision check.
+        Device d=new Device();String score=source.prefs(SCORE).getString("m",null);
+        for(int i=0;i<64;i++){
+            String id="doc"+i;d.prefs(LIB).edit().putString("name:"+id,"Document").commit();d.prefs(SCORE).edit().putString(id,score).commit();
+            try(RandomAccessFile f=new RandomAccessFile(d.original(id),"rw")){f.setLength(ORIGINAL_LIMIT);}
+        }
+        assertNotNull(LibraryArchive.revision(d));Files.write(d.image("doc0",0).toPath(),ONE);
+        assertThrows(IOException.class,()->LibraryArchive.revision(d));
+        assertThrows(IOException.class,()->LibraryArchive.write(d,zip));
+    }
+    // Build the foreign format directly: valid CRC even if the digest, association or length is incorrect.
+    private void foreignOriginal(int length,String path,byte[] bytes,String extra)throws Exception{
+        try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(zip))){
+            z.putNextEntry(new ZipEntry("library.v3"));DataOutputStream out=new DataOutputStream(z);
+            out.writeInt(0x564d4103);out.writeLong(987654);out.writeInt(0);out.writeInt(0);out.writeInt(0);
+            out.writeInt(1);utf(out,"remote");utf(out,"score");out.writeInt(0);utf(out,"[[62,1,1,0,true]]");utf(out,"");out.writeInt(0);utf(out,"");
+            out.writeInt(length);if(length>0)out.write(java.security.MessageDigest.getInstance("SHA-256").digest(ONE));z.closeEntry();
+            if(path!=null){z.putNextEntry(new ZipEntry(path));z.write(bytes);z.closeEntry();}
+            if(extra!=null){z.putNextEntry(new ZipEntry(extra));z.write(ONE);z.closeEntry();}
+        }
+    }
+    @Test public void strictOriginalPathsLengthsAndDigests()throws Exception{
+        String valid="originals/0.bin";
+        for(String path:new String[]{null,"originals/00.bin","originals/1.bin","originals/../0.bin","/originals/0.bin","originals/remote.original","photos/0.jpg"}){
+            foreignOriginal(3,path,ONE,null);reject();
+        }
+        for(int length:new int[]{-1,0,2,4,ORIGINAL_LIMIT+1}){foreignOriginal(length,valid,ONE,null);reject();}
+        for(String extra:new String[]{"library.v1","library.v2","originals/1.bin"}){foreignOriginal(3,valid,ONE,extra);reject();}
+        foreignOriginal(3,valid,TWO,null);reject();foreignOriginal(3,valid,new byte[ORIGINAL_LIMIT+1],null);reject();
+        foreignOriginal(3,valid,ONE,null);assertEquals(1,LibraryArchive.restore(target,zip));assertArrayEquals(ONE,originalBytes(target,"remote"));
+    }
+    @Test public void unpublishedOriginalsRollBackWithAllThreePreferenceStores()throws Exception{
+        Files.write(source.original("m").toPath(),BINARY);populate(false);target.song("m",69);Files.write(target.original("m").toPath(),XML);
+        Map<String,?> library=target.prefs(LIB).getAll();
+        for(String store:new String[]{SCORE,DRAFT,LIB}){
+            target.failCommit=store;assertThrows(IOException.class,()->LibraryArchive.restore(target,zip));
+            assertEquals(library,target.prefs(LIB).getAll());assertEquals(3,target.dir.list().length);
+            assertArrayEquals(XML,originalBytes(target,"m"));assertEquals(1,target.prefs(SCORE).getAll().size());assertEquals(1,target.prefs(DRAFT).getAll().size());
+        }
+        assertEquals(1,LibraryArchive.restore(target,zip));assertEquals(0,LibraryArchive.restore(target,zip));
+    }
+    @Test public void interruptedJournalOnlyDeletesItsOwnUnpublishedOriginals()throws Exception{
+        File journal=new File(target.dir,".violin-import.pending");target.song("live",69);
+        for(String key:new String[]{"live","pending","other"})Files.write(target.original(key).toPath(),ONE);
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(journal))){
+            out.writeInt(0x564d4103);utf(out,"test");out.writeInt(3);
+            for(String key:new String[]{"live","pending","other"}){utf(out,key);out.writeInt(0);out.writeBoolean(!key.equals("other"));}
+        }
+        LibraryArchive.recover(target);LibraryArchive.recover(target);assertFalse(journal.exists());
+        assertFalse(target.original("pending").exists());assertArrayEquals(ONE,originalBytes(target,"live"));assertArrayEquals(ONE,originalBytes(target,"other"));
+        target.prefs(LIB).edit().putString("archive:committed","ok").commit();
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(journal))){
+            out.writeInt(0x564d4103);utf(out,"ok");out.writeInt(1);utf(out,"other");out.writeInt(0);out.writeBoolean(true);
+        }
+        LibraryArchive.recover(target);assertFalse(journal.exists());assertArrayEquals(ONE,originalBytes(target,"other"));
     }
 }
