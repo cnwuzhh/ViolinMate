@@ -1,6 +1,6 @@
 # 琴伴 ViolinMate · 开发 Agent 指南
 
-适用于整个仓库。以下按 **v0.6.1** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
+适用于整个仓库。以下按 **v0.6.3** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
 
 ## 先理解用户在做什么
 
@@ -8,7 +8,7 @@
 
 - **本地优先。** 无账号、无网络也要能看谱、编辑、调音、演奏和练习。Nextcloud 是可选备份，不是启动依赖；不需要自建业务后端。
 - **谱面优先。** 使用统一的白色谱面、墨绿色主操作和浅绿选中态。「听一句」也用浅色；不要把工具全部堆在主屏，也不要把开始、停止和退出藏到隐式手势里。
-- **练习不改谱。** 练习偏好与曲谱属性分开。减速、循环、选段不应改写音符；修改拍号和调号在编谱中进行，改变调号不移调。
+- **练习不改谱。** 练习偏好与曲谱属性分开。减速、循环、选段不应改写音符；在编谱和校对中用 `HeaderDialog` 修改调拍号。默认不改实音；仅当用户明确勾选修正时按新调号调整。
 - **明确能力边界。** 当前是高音谱表、单声部练习工具。3–10 级是曲库分类，不是内置官方考级教材。识谱提供待校对的候选音，跟练按音高推进，并不评价节奏或给出演奏总分。
 
 ## 代码入口与模块边界
@@ -55,7 +55,7 @@
 1. `Main.open(id)` → `ScoreView.load()` → `ScoreData.decode()/prepare()` → `ScorePage.layout()/draw()`。**音符、小节、照片页索引从 0 开始，选段两端均包含**；向用户显示时再加 1。音符索引包含休止，不等于小节号、屏幕行号或原图符头号。
 2. `notes()` 给播放端 `[pitch, ticks]`；`fullNotes()` 的每行是 `[pitch, ticks, bow, finger, slur, position, region]`。`pitch` 为 MIDI，0 为休止；四分音符 12 ticks，全音符 48 ticks；下弓 1、上弓 -1、未设 0；指法 -1 未设，0 为空弦。`slur` 表示连接下一音。**这七列不是完整存档**，本地还保留休止还原音、照片页/符头锚点和笔迹。
 3. `beginSession()` 使用正式谱为基线，只恢复基线相符的草稿。修改经 `commit()/changed()` 更新派生状态、历史和持久化。`endSession(true)` 提交；`false` 恢复原谱。撤销最多 40 步，跨重建保留的历史有体积预算。不要绕过会话直接写正式谱。
-4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。用 `ProofView.decode()` 解码将入库的 JPEG，`StaffReader` 估计连梁、附点及部分休止；三连音等复杂节奏不可靠，不自动识别调号或弓法。`Scan.suggestedLine()` 按谱距变化建议起始行，用户可逐页重选。`ScoreView.importPhotoNotes()` 接收 `[pitch,ticks,photo,source]`，其中 `source` 是整页识别序号而非选区内偏移。`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
+4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。用 `ProofView.decode()` 解码将入库的 JPEG，`StaffReader` 估计连梁、附点及部分休止；三连音等复杂节奏、弓指法仍需人工校对。`SignatureReader` 在纠偏坐标读取数字拍号、调号和临时记号，`PrintedHeading` 仅建议印刷序号和有限速度词。`Scan.Head.pitch` 是自然音，`fifths` 及 `accidental` 的 99 表示未知或未标注；选区经 `Scan.applyKey` 转为实际 MIDI 后再入库，不能重复套调号。单张图可按谱头分曲，续页保留现有调拍号。`Scan.suggestedLine()` 按谱距变化建议起始行，用户可逐页重选。`ScoreView.importPhotoNotes()` 接收 `[pitch,ticks,photo,source,boundary,join]`（末两项可缺省），其中 `source` 是整页识别序号而非选区内偏移。`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
 5. `MusicXML` 不保存手写，PDF 保留渲染后的批注但不含教材照片；二者都不能替代完整备份。
 
 | 存储位置 | 内容与兼容性 |
@@ -66,6 +66,8 @@
 | `display` / `vm_backup_state_v1` | 设备语言和同步状态，均不属于用户曲谱。账号记录在 `noBackupFilesDir`，由 Android Keystore 的 AES-GCM 密钥保护，不随曲库上传。 |
 
 `library` 另有 `catalogBooks`、`catalogLists` 两个名称 StringSet 和 `catalog:<id>` 扁平 JSON（`book/lists/fav/trash/state/src/number/page/composer/tags/kind/op/tempo`）。一个曲目只属一本教材、可加入多张练习单；默认单内部键 `@default`。旧库缺字段时按需读取，不在启动时改写所有曲谱。回收站是可逆状态，不移除 name/原图，`seed()` 不会复活被移除的示例；曲库全空允许 `Main.id == null`。进度、最近时间与界面状态用设备独立的 `catalog_device`，不能单独触发云上传。`LibraryArchive` 无目录数据时仍可写 `library.v1`，有目录时使用 `library.v2`。两个版本均可读。元数据由严格白名单验证，新增字段必须同步更新归档与测试；恢复已存在的曲谱时本机已有元数据优先，不能因远端 trash 隐藏本机曲目。
+
+`ScoreData.Note` 的本地 JSON 可选第 11 和 12 列分别为音前小节线和连向下一音的符梁（1 强制、-1 禁止、0 自动），没有照片时用 -1 占位两个照片列。`Rhythm` 统一小节与节拍分组，`prepare()` 派生 `bar` 和 `beamNext`。符梁不是连弓。`ScoreView.writeXml` 使用现有小节/连梁，导入用 `replace(song)` 保留独立的标记数组。曲库窗口与主窗口共用 `Main.immersive`；显示重名标识不得写入标题或用于查找。
 
 新增音符字段时，逐项核对：默认值和旧数据迁移 → `row()` 与本地编解码 → 编辑、撤销与草稿 → 绘制、试听、PDF → MusicXML 是否可表达 → `LibraryArchive` 校验和往返测试。不要原地改变已有列的含义。
 
@@ -81,7 +83,7 @@
 - 使用站点根地址、用户 ID、应用密码。HTTPS 正常校验证书；兼容显式输入的 HTTP，**确认明文风险之前不能发送凭据**。清单允许明文不代表其他服务可自动降级。禁止跟随重定向、信任任意证书、在日志或测试夹具留下真实凭据。
 - `Nextcloud` 在 `/remote.php/dav/files/<编码后的用户 ID>/ViolinMate/` 通过 `PROPFIND`、`MKCOL` 检查/建目录，临时 `PUT` 后 `MOVE` 发布，禁止覆盖。只接受匹配本站、目录和命名规则的快照。只清理本安装记录的成功自动备份，保留最近 5 份；不从远端列表推断删除对象，手动备份和其他设备版本不清理。
 - ZIP 是服务器可读的全量快照，不是端到端加密或实时双向同步。`LibraryArchive.write()` 只打包已登记曲目、关联照片、草稿和白名单偏好。新增需要同步的存储项时检查监听、版本判断、打包、校验和恢复五处。
-- 恢复顺序：下载 → `inspect()` → 用户确认 → `restore()` 再校验 → 合并。相同内容跳过，冲突使用新 ID，本机已有设置优先。先写新增文件与谱面，最后发布曲库索引；保留恢复日志、失败回滚和中断回收。不能直接解压到用户目录或先清空本地库。保留大小、路径和完整性检查，限制见 [README](README.md)。
+- 恢复顺序：下载 → `inspect()` → 用户确认 → `restore()` 再校验 → 合并。同 ID 相同内容跳过，重名 UUID 即使同内容也独立；冲突按原 ID 和内容派生副本 ID，本机已有设置优先。先写新增文件与谱面，最后发布曲库索引；保留恢复日志、失败回滚和中断回收。不能直接解压到用户目录或先清空本地库。保留大小、路径和完整性检查，限制见 [README](README.md)。
 
 ## 改动后如何验证
 
@@ -104,7 +106,7 @@
 | 启动、导航、尺寸、语言 | `ActivityTest`、`StudioTest`、`BilingualStudioTest`、`BilingualExtrasTest`；检查中英文窄屏、手机横屏和 13 英寸级平板。 |
 | 书架、练习单、整理、续练 | `CatalogScreenTest`、`CatalogArtTest`、`ResumeCatalogTest`、`LibraryArchiveTest`；测试空库恢复、跨教材移动、合并去重和旋转。 |
 | 编辑、拖动、升级 | `DragTest`、`EditSessionTest`、`ScoreViewTest`、`UpgradeTest`；检查误触、旋转、撤销、放弃和重开。 |
-| 照片、文件、排谱 | `StaffReaderTest`、`DocumentsTest`、`ProofViewTest`、`RecognitionTest`、`SheetTest`、`MusicXmlTest`。用 [16 音照片](samples/Etude.png) 和 [四小节 MusicXML](samples/Study.musicxml) 验证。 |
+| 照片、文件、排谱 | `StaffReaderTest`、`BarReaderTest`、`RhythmTest`、`BeamLayoutTest`、`HeaderDialogTest`、`SignatureReaderTest`、`DocumentsTest`、`ProofViewTest`、`RecognitionTest`、`SheetTest`、`MusicXmlTest`。用 [16 音照片](samples/Etude.png) 和 [四小节 MusicXML](samples/Study.musicxml) 验证。 |
 | 音频、跟练、调音器 | `PlayerCallbackTest`、`TunerTest`、`PlayerTest`、`PracticeTest`；真机另测延迟、回声、拒绝授权和切后台。 |
 | 云端与更新 | `CloudSyncTest`、`LibraryArchiveTest`、`NextcloudTest`、`UpdatesTest`；检查无账号、HTTP 取消、HTTPS、断网恢复、重复导入和冲突。模拟 WebDAV 不代表真实服务器或设备密钥库已验证。 |
 

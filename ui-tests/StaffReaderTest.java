@@ -55,4 +55,42 @@ public class StaffReaderTest {
         for(int x=90;x<900;x+=82)for(int y=0;y<=4*G;y++)ink(x,base(x,0)-y);
         assertTrue(new StaffReader(image,W,H,128).read(1,1).isEmpty());
     }
+
+    @Test public void isolatedFlagAndEighthRestRemainSeparateFromTheFollowingQuarter(){
+        Arrays.fill(image,(byte)235);staff(0);
+        note(175,-2,0,-1);note(512,6,0,1);
+        int stem=175+8,tip=base(175,0)+G-54;
+        for(int x=0;x<=16;x++)for(int thickness=-3;thickness<=3;thickness++)
+            ink(stem+x,tip+6+x+thickness);
+        for(int y=22;y<=36;y++)for(int x=15;x<=18;x++)ink(stem+x,tip+y);
+        int center=base(305,0)-2*G;
+        for(int x=-5;x<=5;x++)for(int y=-5;y<=5;y++)if(x*x+y*y<=25)ink(305+x,center-G/2+y);
+        for(int x=0;x<11;x++)ink(305+x,center-G/2);
+        for(int y=-10;y<=16;y++)for(int k=0;k<3;k++)ink(315-(y+10)*2/5+k,center+y);
+        List<Scan.Head> out=new StaffReader(image,W,H,128).read(1,1);
+        assertEquals(3,out.size());assertEquals(60,out.get(0).pitch);assertEquals(6,out.get(0).ticks);
+        assertEquals(0,out.get(1).pitch);assertEquals(6,out.get(1).ticks);
+        assertEquals(74,out.get(2).pitch);assertEquals(12,out.get(2).ticks);
+    }
+    @Test public void opposedCurvesKeepStaffOriginsAndBrokenStems(){
+        Arrays.fill(image,(byte)230);staff(0);staff(1);
+        int[] xs={142,270,430,536,705,795};
+        for(int row=0;row<2;row++){
+            for(int x:xs)note(x,4,row,-1);
+            int stem=xs[3]+8;
+            for(int k=0;k<=1;k++)for(int j=0;j<2;j++)image[(base(xs[3],row)-32-12+j)*W+stem+k]=(byte)230;
+        }
+        byte[] curved=new byte[image.length];Arrays.fill(curved,(byte)230);
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++)if((image[y*W+x]&255)<100){
+            int shift=(int)Math.round(Math.max(0,x-W*.36)*(y<H/2?-.092:.065));
+            curved[(y+shift)*W+x]=image[y*W+x];
+        }
+        List<Scan.Head> out=new StaffReader(curved,W,H,128).read(1.5f,1.25f);
+        assertEquals(xs.length*2,out.size());
+        for(int i=0;i<out.size();i++){
+            Scan.Head n=out.get(i);assertEquals(i/xs.length,n.line);assertEquals(71,n.pitch);
+            assertEquals(xs[i%xs.length]*1.5,n.x,3);
+            if(i%xs.length==0)assertEquals(35,n.staffStart,1+W/52);
+        }
+    }
 }

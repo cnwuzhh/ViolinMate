@@ -49,7 +49,7 @@ final class StaffReader {
             double x=(n.x-w*.5)*cos-(n.y-h*.5)*sin+w*.5;
             double y=(n.x-w*.5)*sin+(n.y-h*.5)*cos+h*.5;
             Scan.Head original=new Scan.Head(n.pitch,(float)x*sx,(float)y*sy,(float)(y+(n.bottom-n.y)*cos)*sy,n.gap*sy);
-            original.line=n.line;original.ticks=n.ticks;result.add(original);
+            original.line=n.line;original.ticks=n.ticks;original.copyHeader(n);result.add(original);
         }
         return result;
     }
@@ -75,9 +75,14 @@ final class StaffReader {
     }
     // Fit a five-line comb to a short horizontal strip. A beam, a ledger line or a
     // stem can add peaks, so do not assume that five adjacent peaks form a staff.
-    private List<Point> strip(int x,int radius,double threshold){
+    private List<Point> strip(int x,int radius,double threshold,double tilt){
         int n=2*radius;int[] profile=new int[h];
-        for(int y=0;y<h;y++)for(int i=y*w+x-radius,e=i+n;i<e;i++)if((pixels[i]&255)<=cut)profile[y]++;
+        int[] offsets=new int[n];int lim=(int)Math.ceil(radius*Math.abs(tilt));
+        for(int j=0;j<n;j++)offsets[j]=j+w*(int)Math.round((j-radius)*tilt);
+        for(int y=lim;y<h-lim;y++){
+            int base=y*w+x-radius;
+            for(int d:offsets)if((pixels[base+d]&255)<=cut)profile[y]++;
+        }
         ArrayList<Double> centers=new ArrayList<>();ArrayList<Double> weights=new ArrayList<>();
         for(int i=0;i<h;){
             if(profile[i]<n*threshold){i++;continue;}
@@ -106,8 +111,13 @@ final class StaffReader {
     private List<Staff> trace(){
         int step=Math.min(w/4,Math.max(10,w/52));List<Staff> rows=new ArrayList<>();
         for(int x=step;x+step<=w;x+=step){
-            List<Point> points=strip(x,step,.54);
-            outer:for(Point p:strip(x,step,.32)){
+            List<Point> points=new ArrayList<>(),estimates=new ArrayList<>();
+            // Curled paper changes the slope from strip to strip and from row
+            // to row. Try sheared projections, retaining the best local comb.
+            for(int slope=-3;slope<=3;slope++)estimates.addAll(strip(x,step,.54,slope*.04));
+            estimates.addAll(strip(x,step,.32,0));
+            estimates.sort((a,b)->Double.compare(b.quality,a.quality));
+            outer:for(Point p:estimates){
                 for(Point other:points)if(Math.abs(p.bottom-other.bottom)<2*p.gap)continue outer;
                 points.add(p);
             }
@@ -117,7 +127,7 @@ final class StaffReader {
                     Staff s=rows.get(k);Point a=s.last();int dx=p.x-a.x;
                     if(dx==0||dx>step*10||Math.abs(p.gap-a.gap)>.19*a.gap)continue;
                     double distance=Math.abs(p.bottom-a.bottom);
-                    if(distance<min&&distance<Math.max(.54*a.gap,.10*dx)){best=s;min=distance;}
+                    if(distance<min&&distance<Math.max(.54*a.gap,.155*dx)){best=s;min=distance;}
                 }
                 if(best==null){best=new Staff();rows.add(best);}best.path.add(p);
             }
@@ -130,10 +140,19 @@ final class StaffReader {
             Staff a=rows.get(i);
             for(int j=i+1;j<rows.size();){
                 Staff b=rows.get(j);
-                if(b.first().x>a.last().x)break;
+                if(b.first().x>a.last().x+step*3)break;
                 int mid=(b.first().x+Math.min(a.last().x,b.last().x))/2;
                 Point left=a.at(mid),right=b.at(mid);
                 if(Math.abs(left.bottom-right.bottom)>2*left.gap||Math.abs(left.gap-right.gap)>.22*left.gap){j++;continue;}
+                // Ignore an isolated beam replacing the top or bottom line near a gap.
+                if(a.path.size()>=5&&b.first().x>a.last().x){
+                    int last=a.path.size()-1;
+                    while(last>=4&&a.last().x-a.path.get(last-1).x<step*4&&
+                            Math.abs(a.last().bottom-b.first().bottom)>.55*left.gap&&
+                            Math.abs(a.path.get(last-2).bottom-b.first().bottom)<.55*left.gap){
+                        a.path.remove(last--);
+                    }
+                }
                 for(Point p:b.path)if(p.x>a.last().x)a.path.add(p);
                 rows.remove(j);
             }
@@ -143,6 +162,7 @@ final class StaffReader {
     private static final class Mark {
         double x,y,gap,bottom,score,stemX,tip;
         int step,dir,ticks=12;boolean rest;
+        Mark beamTo;
     }
     // +1 means the stem goes down (head at its top right), -1 means up.
     private Mark head(Staff staff,int x,int top,int bottom,int dir,int adjust){
@@ -184,6 +204,12 @@ final class StaffReader {
         }else if(score<1.41||fill<.79||clear<.50)return null;
         if(Math.abs(cy-edge)>.66*g)return null;
         Mark m=new Mark();m.x=cx;m.y=cy;m.gap=g;m.bottom=p.bottom;m.step=step;m.dir=dir;m.score=score;
+        // A thick beam at the opposite stem end may look like a head. Prefer a
+        // full core and penalize ink continuing horizontally past the oval.
+        m.score+=.24*fill;
+        int beyond=0;
+        for(int j=-3;j<=3;j++)if(sample(cx+dir*g,cy+j*.12*g))beyond++;
+        if(beyond>=4)m.score-=.18;
         m.stemX=x;m.tip=dir==1?bottom:top;
         if(hollow)m.ticks=24;return m;
     }
@@ -196,13 +222,21 @@ final class StaffReader {
             for(int y=begin;y<end;){
                 if(!dark(x,y)){y++;continue;}
                 int a=y++;while(y<end&&dark(x,y))y++;
-                if(y-a<g*2.16||y-a>g*6.3)continue;
+                // Resolve short gaps from faded prints without joining separate staff lines.
+                if(y-a>=1.6*g){
+                    int limit=Math.min(end,y+(int)Math.ceil(.25*g));
+                    for(int next=y+1;next<limit;next++)if(dark(x,next)&&dark(x,next+1)){
+                        y=next+2;while(y<end&&dark(x,y))y++;break;
+                    }
+                }
+                if(y-a<g*2.16||y-a>g*7.5)continue;
                 for(int dir=-1;dir<=1;dir+=2)for(int adj=-1;adj<=1;adj++){Mark m=head(staff,x,a,y-1,dir,adj);if(m!=null)candidates.add(m);}
             }
         }
         candidates.sort((a,b)->Double.compare(b.score,a.score));List<Mark> notes=new ArrayList<>();
         outer:for(Mark m:candidates){for(Mark n:notes)if(Math.abs(m.x-n.x)<1.24*m.gap)continue outer;notes.add(m);}
-        notes.removeIf(m->m.x<x0+4.0*m.gap && (m.score<1.51||m.ticks==24&&clef(m)));
+        notes.removeIf(m->m.x<staff.first().x+3.5*m.gap &&
+                ((m.ticks==24&&clef(m.x,m.bottom,m.gap))||(m.x<x0+4*m.gap&&m.score<1.74)));
         notes.sort(Comparator.comparingDouble(n->n.x));
         for(Mark m:notes){
             // On a tilted scan no one column need cover the entire stem.
@@ -218,28 +252,29 @@ final class StaffReader {
         rests(staff,x0,x1,notes);
         notes.sort(Comparator.comparingDouble(n->n.x));return notes;
     }
-    private boolean clef(Mark m){
+    private boolean clef(double center,double bottom,double gap){
         // The loop of a treble clef can resemble a hollow note, but its ink
         // extends well beyond both edges of the staff at the same x.
         int above=0,below=0;
         for(int i=-6;i<=6;i++)for(int j=4;j<=12;j++){
-            double x=m.x+i*.12*m.gap;
-            if(sample(x,m.bottom-(4+j*.1)*m.gap))above++;
-            if(sample(x,m.bottom+j*.1*m.gap))below++;
+            double x=center+i*.12*gap;
+            if(sample(x,bottom-(4+j*.1)*gap))above++;
+            if(sample(x,bottom+j*.1*gap))below++;
         }
         return above>6&&below>6;
     }
     private boolean sample(double x,double y){return dark((int)Math.round(x),(int)Math.round(y));}
     // Sample an oblique strip joining the outer ends of two stems. Staff lines
     // are much thinner than beams; empty space between groups breaks the run.
-    private boolean connected(Mark a,Mark b,double offset){
+    private boolean connected(Mark a,Mark b,double offset){return coverage(a,b,offset)>=12;}
+    private int coverage(Mark a,Mark b,double offset){
         int good=0;
         for(int i=1;i<16;i++){
             double t=i/16.,x=a.stemX+(b.stemX-a.stemX)*t,y=a.tip+(b.tip-a.tip)*t;
             int ink=0;for(int j=-3;j<=3;j++)if(sample(x,y-a.dir*a.gap*(offset+j*.075)))ink++;
             if(ink>=4)good++;
         }
-        return good>=12;
+        return good;
     }
     private boolean findBeam(Mark a,Mark b){
         // A stem may run into a finger number. Search from the other tip for
@@ -255,15 +290,58 @@ final class StaffReader {
         }
         return false;
     }
+    // Two parallel beams can be traced from either edge when a thin or broken
+    // stem terminates at the inner rather than outer beam.
+    private boolean doubleBeam(Mark a,Mark b){
+        if(connected(a,b,.99))return true;
+        int pairs=0;
+        for(int i=1;i<10;i++){
+            double t=i/10.,x=a.stemX+(b.stemX-a.stemX)*t,y=a.tip+(b.tip-a.tip)*t;
+            int first=-100,ink=0;
+            for(int j=-15;j<=22;j++){
+                if(sample(x,y-a.dir*a.gap*j*.075)){ink++;continue;}
+                if(ink>=5){
+                    int mid=j-ink/2;
+                    if(mid-first>=9&&mid-first<=17){pairs++;break;}
+                    first=mid;
+                }
+                ink=0;
+            }
+        }
+        return pairs>=6;
+    }
+    // Check the shoulder, arch and narrow free tail on the right of an
+    // isolated stem. Probe a clear opening beneath the arch as well as ink.
+    private boolean flag(Mark m){
+        double x=m.stemX,g=m.gap;
+        for(int j=-2;j<=2;j++){
+            double y=m.tip+.08*j*g;int arc=0,clear=0;
+            for(int i=0;i<9;i++){
+                double dx=.14+i*.106,dy=.49+.84*dx;
+                if(sample(x+g*dx,y-m.dir*g*dy)||sample(x+g*dx,y-m.dir*g*(dy+.13)))arc++;
+                if(!sample(x+g*dx,y-m.dir*g*(dy+.75)))clear++;
+            }
+            if(arc<7||clear<5)continue;
+            int tail=0;
+            for(int i=0;i<10;i++){
+                double v=1.39+i*.10;
+                for(int k=0;k<5;k++)if(sample(x+g*(.87+.09*k),y-m.dir*g*v)){tail++;break;}
+            }
+            if(tail>=8)return true;
+        }
+        return false;
+    }
     private void rhythm(List<Mark> notes){
         for(int i=1;i<notes.size();i++){
             Mark a=notes.get(i-1),b=notes.get(i);
             if(a.dir!=b.dir||b.x-a.x>6*a.gap||a.ticks>12||b.ticks>12)continue;
             if(!connected(a,b,.21)&&!findBeam(a,b))continue;
-            int ticks=connected(a,b,.99)?3:6;
+            a.beamTo=b;
+            int ticks=doubleBeam(a,b)?3:6;
             a.ticks=Math.min(a.ticks,ticks);b.ticks=Math.min(b.ticks,ticks);
         }
         for(Mark m:notes){
+            if(m.ticks==12&&flag(m))m.ticks=6;
             if(m.ticks%2!=0)continue; // no integral dotted duration at this resolution
             double y=m.y-(m.step%2==0?.5:0)*m.gap;
             for(double x=m.x+.88*m.gap;x<m.x+1.48*m.gap;x++){
@@ -275,13 +353,40 @@ final class StaffReader {
             }
         }
     }
+    // A single eighth rest has a round lobe in the space above the middle
+    // line, and a thin oblique descending stroke down to the next line.
+    private boolean eighthRest(int x,double y,double g){
+        int lobe=0,empty=0;
+        for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){
+            if(sample(x+i*.09*g,y+(-.51+j*.09)*g))lobe++;
+            if(!sample(x+i*.10*g,y+(.52+j*.09)*g))empty++;
+        }
+        if(lobe<21||empty<17)return false;
+        for(double dx=.50;dx<=.94;dx+=.07)for(double slope=.29;slope<=.62;slope+=.08){
+            int stroke=0,free=0;
+            for(int i=0;i<16;i++){
+                double v=-.58+i*.10,u=dx-slope*(v+.58);
+                if(sample(x+u*g,y+v*g))stroke++;
+                if(!sample(x+(u+.33)*g,y+v*g))free++;
+            }
+            if(stroke>=14&&free>=12)return true;
+        }
+        return false;
+    }
     // A printed quarter rest crosses the middle three lines. Require two
     // distinct lobes joined by a narrow diagonal, with clear sides.
     private void rests(Staff staff,int left,int right,List<Mark> notes){
         if(notes.isEmpty())return;
         for(int x=left;x<right;x++){
             Point p=staff.at(x);double g=p.gap,y=p.bottom-2*g;
-            if(!sample(x,y-.5*g)||!sample(x,y+.7*g))continue;
+            if(!sample(x,y-.5*g))continue;
+            if(x<staff.first().x+3*g&&(clef(x,p.bottom,g)||clef(x+g,p.bottom,g)||clef(x+2*g,p.bottom,g)))continue;
+            boolean near=false;for(Mark m:notes)if(Math.abs(m.x-x)<1.4*g){near=true;break;}
+            if(near)continue;
+            if(eighthRest(x,y,g)){
+                Mark r=new Mark();r.rest=true;r.x=x+.3*g;r.y=y;r.bottom=p.bottom;r.gap=g;r.ticks=6;notes.add(r);continue;
+            }
+            if(!sample(x,y+.7*g))continue;
             int ok=0,clear=0;
             for(int i=-7;i<=7;i++){
                 if(i%5==0)continue;double v=i*.2;
@@ -304,24 +409,61 @@ final class StaffReader {
             for(int k=-5;k<=5;k++)for(int sign=-1;sign<=1;sign+=2)
                 if(sample(x+k*.10*g,y+sign*1.76*g))edges++;
             if(edges>=3)continue;
-            boolean near=false;for(Mark m:notes)if(Math.abs(m.x-x)<1.4*g){near=true;break;}
-            if(near)continue;
             Mark rest=new Mark();rest.rest=true;rest.x=x;rest.y=y;rest.bottom=p.bottom;rest.gap=g;notes.add(rest);
         }
+    }
+    private int join(Mark a,Mark b,boolean bar){
+        if(bar||b==null||a.rest||b.rest||a.dir!=b.dir||a.ticks>9||b.ticks>9)return -1;
+        if(a.beamTo==b)return 1;
+        // A partly erased beam between two short notes is ambiguous. Leave
+        // that edge to the meter fallback; clean white space is a real split.
+        return b.x-a.x<=6*a.gap&&coverage(a,b,.21)>=5?0:-1;
+    }
+    // Probe a narrow, nearly vertical stroke through the four staff spaces.
+    // Never count a stem, the five horizontal lines alone, or a row break.
+    private boolean barAfter(Staff staff,Mark a,Mark b){
+        double g=a.gap;
+        int left=(int)Math.ceil(a.x+.85*g);
+        int right=(int)Math.floor(b==null?Math.min(w-1,a.x+6*g):b.x-.85*b.gap);
+        for(int x=left;x<=right;x++){
+            Point p=staff.at(x);double gap=p.gap,mid=p.bottom-2*gap;
+            if(!sample(x,mid-.25*gap)&&!sample(x,mid+.25*gap))continue;
+            for(int tilt=-4;tilt<=4;tilt++){
+                double slope=tilt*.025;int inside=0,side=0;
+                for(int j=-2;j<2;j++)for(int k=1;k<=5;k++){
+                    double dy=(j+k/6.)*gap,xx=x+dy*slope,yy=mid+dy;
+                    if(sample(xx,yy))inside++;
+                    if(sample(xx-.24*gap,yy))side++;
+                    if(sample(xx+.24*gap,yy))side++;
+                }
+                if(inside<18||side>12)continue;
+                if(!sample(x-2.35*gap*slope,mid-2.35*gap)&&!sample(x+2.35*gap*slope,mid+2.35*gap))return true;
+            }
+        }
+        return false;
     }
     List<Scan.Head> read(float sx,float sy){
         double slope=tilt();
         return slope==0?horizontal(sx,sy):rotated(slope,sx,sy);
     }
     private List<Scan.Head> horizontal(float sx,float sy){
-        List<Scan.Head> found=new ArrayList<>();int line=0;
+        List<Scan.Head> found=new ArrayList<>();int line=0;boolean afterBar=false;
         for(Staff staff:trace()){
             List<Mark> notes=readStaff(staff);
             if(notes.isEmpty())continue;
-            for(Mark m:notes){int degree=2+m.step;int pitch=60+12*Math.floorDiv(degree,7)+NATURAL[Math.floorMod(degree,7)];
+            List<Scan.Head> lineHeads=new ArrayList<>(notes.size());
+            for(int j=0;j<notes.size();j++){
+                Mark m=notes.get(j),next=j+1<notes.size()?notes.get(j+1):null;
+                int degree=2+m.step;int pitch=60+12*Math.floorDiv(degree,7)+NATURAL[Math.floorMod(degree,7)];
                 Scan.Head n=new Scan.Head(m.rest?0:pitch,(float)m.x*sx,(float)m.y*sy,(float)m.bottom*sy,(float)m.gap*sy);
-                n.ticks=m.ticks;n.line=line;found.add(n);
-            }line++;
+                n.barStart=afterBar;
+                afterBar=barAfter(staff,m,next);
+                n.join=join(m,next,afterBar);
+                n.ticks=m.ticks;n.line=line;lineHeads.add(n);
+            }
+            lineHeads.get(0).staffStart=staff.first().x;
+            SignatureReader.read(pixels,w,h,cut,lineHeads,sx,sy);
+            found.addAll(lineHeads);line++;
         }return found;
     }
 }

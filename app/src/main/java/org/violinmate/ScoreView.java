@@ -164,10 +164,28 @@ public class ScoreView extends View {
         changed(saved==null || (loaded!=null && saved.trim().startsWith("[")));
     }
     public void replace(int[][] data,int beats,int unit,int fifths) {
+        replace(data,beats,unit,fifths,null,null);
+    }
+    void replace(MusicXml.Song song){
+        replace(song.notes,song.beats,song.unit,song.fifths,song.boundaries,song.joins);
+    }
+    void writeXml(java.io.OutputStream out,String title)throws java.io.IOException{
+        int[] bars=new int[size()];boolean[] links=new boolean[size()];
+        for(int i=0;i<size();i++){
+            Note n=score.notes.get(i);bars[i]=n.bar;links[i]=n.beamNext;
+        }
+        MusicXml.write(out,title,fullNotes(),beats(),unit(),fifths(),bars,links);
+    }
+    private void replace(int[][] data,int beats,int unit,int fifths,int[] boundaries,int[] joins) {
         Change before=new Change();
         score=new ScoreData();
         score.meter(beats,unit,fifths);
-        if(data!=null)for(int[] row:data)if(row!=null && row.length>0)score.notes.add(new Note(row));
+        if(data!=null)for(int i=0;i<data.length;i++)if(data[i]!=null&&data[i].length>0){
+            Note n=new Note(data[i]);
+            if(boundaries!=null)n.boundary=boundaries[i];
+            if(joins!=null)n.join=joins[i];
+            score.notes.add(n);
+        }
         cursor=0;
         a=b=-1;
         commit(before);
@@ -183,14 +201,18 @@ public class ScoreView extends View {
      * original JPEG, not the first selected row. Never rebuild a score on append:
      * the seven public note columns cannot represent ink, photo anchors or resume. */
     void importPhotoNotes(String id,boolean append,int[][] rows){
+        importPhotoNotes(id,append,rows,4,4,0);
+    }
+    void importPhotoNotes(String id,boolean append,int[][] rows,int beats,int unit,int fifths){
         if(append&&rows.length==0)return;
         Change before=append?new Change():null;
         if(append)cursor=size();
-        else {resetForLoad(id);score=new ScoreData();}
+        else {resetForLoad(id);score=new ScoreData();score.meter(beats,unit,fifths);}
         for(int[] row:rows){
             Note n=new Note(row[0]); // pitch zero is a detected rest
             n.ticks=row[1]>0?row[1]:ScoreData.QUARTER;
             n.photo=row[2];n.source=row[3];
+            if(row.length>=6){n.boundary=row[4];n.join=row[5];}
             score.notes.add(n);
         }
         if(append)commit(before);else changed(true);
@@ -284,9 +306,28 @@ public class ScoreView extends View {
         return i;
     }
     public void meter(int beats,int unit,int fifths) {
-        if(beats==beats() && unit==unit() && fifths==fifths())return;
+        meter(beats,unit,fifths,false,false);
+    }
+    boolean canBeam(){
+        return score.playablePair(cursor)&&Rhythm.shortNote(score.notes.get(cursor).ticks)
+                &&Rhythm.shortNote(score.notes.get(cursor+1).ticks)&&barNumber(cursor)==barNumber(cursor+1);
+    }
+    void meter(int beats,int unit,int fifths,boolean repitch,boolean rebar){
+        meter(beats,unit,fifths,repitch,rebar,99,99);
+    }
+    void meter(int beats,int unit,int fifths,boolean repitch,boolean rebar,int bar,int beam){
         Change before=new Change();
+        // Retain written staff positions for notes following the former key.
+        // Explicit chromatic alterations keep their sounding pitch.
+        if(repitch&&score.fifths!=fifths){
+            ScoreData target=new ScoreData();target.meter(beats,unit,fifths);
+            for(Note n:score.notes)if(n.pitch>0&&score.atStep(n.step)==n.pitch)n.pitch=target.atStep(n.step);
+        }
         score.meter(beats,unit,fifths);
+        if(rebar)for(Note n:score.notes)n.boundary=0;
+        Note current=score.notes.get(cursor);
+        if(cursor>0&&bar>=-1&&bar<=1)current.boundary=bar;
+        if(beam>=-1&&beam<=1&&cursor<score.last())current.join=beam;
         commit(before);
     }
     public void range(int start,int end) {
@@ -367,6 +408,7 @@ public class ScoreView extends View {
             case "insert":
                 Note next=new Note(n.pitch); next.ticks=n.ticks;
                 next.slur=n.slur;next.photo=n.photo;next.source=n.source;
+                next.join=n.join;n.join=0;
                 score.notes.add(++cursor,next);
                 for(Stroke s:score.ink)if(s.anchor>=cursor)s.anchor++;
                 if(a>=cursor)a++;
@@ -374,7 +416,11 @@ public class ScoreView extends View {
                 break;
             case "delete":
                 if(size()==1)return;
-                if(cursor>0)score.notes.get(cursor-1).slur &= n.slur;
+                if(cursor>0){
+                    Note prev=score.notes.get(cursor-1);prev.slur &= n.slur;
+                    if(prev.join>0)prev.join=n.join;
+                }
+                if(cursor<score.last()&&n.boundary>0)score.notes.get(cursor+1).boundary=1;
                 score.notes.remove(cursor);
                 for(Stroke s:score.ink)if(s.anchor>cursor || s.anchor>score.last())s.anchor--;
                 if(a==b && a==cursor)a=b=-1;

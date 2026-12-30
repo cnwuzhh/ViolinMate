@@ -19,6 +19,10 @@ final class ScoreData {
         // Local-only scan anchors survive insertion, deletion, undo and session restore.
         int photo=-1, source=-1;
         boolean slur;
+        // Explicit boundaries from the page are independent of bowing slurs.
+        boolean beamNext;
+        int boundary; // before note: +1 printed/forced, -1 suppressed, 0 automatic
+        int join; // 1 = join, -1 = break, 0 = group according to the meter
         // Recomputed each time the pitch, meter or duration changes.
         int bar, step, accidental;
         Note(int midi) { pitch = midi==0 ? 0 : bound(midi,1,127); }
@@ -32,6 +36,7 @@ final class ScoreData {
             if(row.length>6) region=bound(row[6],0,6);
             if(row.length>7) resume=bound(row[7],1,127);
             if(row.length>9){photo=row[8];source=row[9];}
+            if(row.length>11){boundary=bound(row[10],-1,1);join=bound(row[11],-1,1);}
         }
         int[] row() { return new int[]{pitch,ticks,bow,finger,slur?1:0,position,region}; }
         boolean triplet() { return ticks==2||ticks==4||ticks==8||ticks==16||ticks==32; }
@@ -101,12 +106,18 @@ final class ScoreData {
         if(notes.isEmpty()) notes.add(new Note(69));
         int[] key=new int[7], alters=new int[84];
         for(int i=0;i<Math.abs(fifths);i++)key[SHARP_ORDER[fifths<0?6-i:i]]=Integer.signum(fifths);
-        long time=0,barLength=beats*48L/unit;
-        int bar=-1;
+        int[] times=new int[notes.size()],lines=new int[notes.size()];
+        for(int i=0;i<notes.size();i++){
+            Note n=notes.get(i);times[i]=n.ticks;lines[i]=n.boundary;
+        }
+        int[] bars=Rhythm.bars(times,lines,beats*48/unit);
+        int bar=-1;long offset=0;
         for(int i=0;i<notes.size();i++) {
             Note n=notes.get(i);
-            n.bar=(int)(time/barLength);
-            time+=n.ticks;
+            n.bar=bars[i];
+            if(n.bar!=bar)offset=0;
+            n.beamNext=playablePair(i)&&bars[i+1]==n.bar&&Rhythm.connect(beats,unit,offset,n.ticks,times[i+1],n.join);
+            offset+=n.ticks;
             if(!playablePair(i))n.slur=false;
             if(n.bar!=bar) {
                 for(int j=0;j<alters.length;j++)alters[j]=key[j%7];
@@ -136,7 +147,9 @@ final class ScoreData {
                 JSONArray row=new JSONArray();
                 for(int value:n.row())row.put(value);
                 row.put(n.resume);
-                if(n.photo>=0)row.put(n.photo).put(n.source);
+                boolean marked=n.boundary!=0||n.join!=0;
+                if(n.photo>=0||marked)row.put(n.photo).put(n.source);
+                if(marked)row.put(n.boundary).put(n.join);
                 data.put(row);
             }
             for(Stroke stroke:ink) {
@@ -165,7 +178,7 @@ final class ScoreData {
             JSONArray rows=doc.getJSONArray("notes"),strokes=doc.getJSONArray("ink");
             for(int i=0;i<rows.length();i++) {
                 JSONArray row=rows.getJSONArray(i);
-                int[] values=new int[Math.min(10,row.length())];
+                int[] values=new int[Math.min(12,row.length())];
                 if(values.length==0) throw new JSONException("Empty note");
                 for(int j=0;j<values.length;j++)values[j]=row.getInt(j);
                 result.notes.add(new Note(values));

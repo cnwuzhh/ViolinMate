@@ -174,7 +174,7 @@ final class LibraryFiles {
             if(file==null)return;
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             try{
-                if(code==WRITE_XML)MusicXml.write(out,a.rawTitle(),score.fullNotes(),score.beats(),score.unit(),score.fifths());
+                if(code==WRITE_XML)score.writeXml(out,a.rawTitle());
                 else score.pdf(out,a.displayTitle());
             }catch(Exception e){a.message(tr("导出失败", "Export failed"),errorDetail(e));return;}
             background(tr("正在保存…", "Saving…"),()->{
@@ -202,7 +202,7 @@ final class LibraryFiles {
         if(uris.isEmpty())return;
         if(uris.size()>12){a.message(tr("照片过多", "Too many photos"),tr("一次最多处理 12 页，可分批续页。", "Select up to 12 pages at a time. You can append more later."));return;}
         boolean append=code==MORE_IMAGE||code==MORE_CAMERA;
-        Pages pages=new Pages(4096-(append?score.size():0));
+        Pages pages=new Pages(4096-(append?score.size():0),append);
         background(tr("本机识谱 · "+uris.size()+" 页，按选择器返回顺序处理…",
                 "Scanning locally in the order provided by the picker · Pages: "+uris.size()+"…"),()->{
             for(Uri uri:uris){
@@ -227,25 +227,69 @@ final class LibraryFiles {
                 AlertDialog dialog=new AlertDialog.Builder(a).setTitle(tr("追加到「"+a.displayTitle()+"」", "Append to “"+a.displayTitle()+"”"))
                         .setView(a.scroll(form)).setNegativeButton(tr("取消", "Cancel"),null)
                         .setNeutralButton(tr("只加原图", "Images only"),(d,i)->savePages(a.id,pages,true,false))
-                        .setPositiveButton(tr("追加", "Append"),(d,i)->savePages(a.id,pages,true,true)).show();
-                pages.bind(dialog);
+                        .setPositiveButton(tr("追加", "Append"),null).show();
+                pages.bind(dialog,()->savePages(a.id,pages,true,true));
             };
         },pages::discard);
     }
 
-    /** One complete image, with a contiguous interval of non-empty staff lines. */
-    private static final class Sheet {
+    /** Keep unknown separate from an explicitly printed natural key signature. */
+    static final class Signature {
+        int beats,unit,fifths=99,number;
+        String title;
+        boolean conflict;
+        void include(int b,int u,int f){
+            if(b>0&&u>0){
+                if(beats==0){beats=b;unit=u;}
+                else if(beats!=b||unit!=u)conflict=true;
+            }
+            if(f>=-7&&f<=7){
+                if(fifths==99)fifths=f;
+                else if(fifths!=f)conflict=true;
+            }
+        }
+        void include(Signature other){
+            include(other.beats,other.unit,other.fifths);conflict|=other.conflict;
+            if(title==null)title=other.title;
+            if(number==0)number=other.number;
+        }
+        boolean start(){return beats>0||number>0;}
+        String detected(){
+            String unknown=tr("未识别","not detected");
+            return tr("拍号：","Meter: ")+(beats==0?unknown:beats+"/"+unit)+"   "+tr("调号：","Key: ")+(fifths==99?unknown:keyLabel(fifths));
+        }
+    }
+    static String keyLabel(int f){
+        if(f==0)return tr("无升降","No sharps/flats");
+        String name=Math.abs(f)+tr(f>0?" 升":" 降",f>0?(f==1?" sharp":" sharps"):(f==-1?" flat":" flats"));
+        return name+(f==1?" · F♯":f==-1?" · B♭":"");
+    }
+    /** One complete image. The selected range never changes page-local head indices. */
+    static final class Sheet {
         final List<Scan.Head> heads;
         final Bitmap thumb;
         final int width,height,lines;
         final int[] starts;
+        final Signature[] headers;
+        final List<Integer> sections=new ArrayList<>();
         int from,to;
-        Sheet(Bitmap jpeg){
-            heads=Scan.locate(jpeg);width=jpeg.getWidth();height=jpeg.getHeight();
+        Sheet(Bitmap jpeg){this(jpeg,Scan.locate(jpeg));}
+        Sheet(Bitmap jpeg,List<Scan.Head> found){
+            heads=found;width=jpeg.getWidth();height=jpeg.getHeight();
             lines=heads.isEmpty()?0:heads.get(heads.size()-1).line+1;
-            starts=new int[lines+1];starts[lines]=heads.size();
-            for(int i=heads.size()-1;i>=0;i--)starts[heads.get(i).line]=i;
+            starts=new int[lines+1];starts[lines]=heads.size();headers=new Signature[lines];
+            for(int i=0;i<lines;i++)headers[i]=new Signature();
+            for(int i=heads.size()-1;i>=0;i--){
+                Scan.Head h=heads.get(i);starts[h.line]=i;
+                Signature sig=headers[h.line];sig.include(h.beats,h.unit,h.fifths);
+                if(h.title!=null&&!h.title.trim().isEmpty())sig.title=h.title.trim();
+                if(h.number>0)sig.number=h.number;
+            }
             from=lines==0?0:ScoreData.bound(Scan.suggestedLine(heads),0,lines-1);to=lines-1;
+            // A repeated clef/key is normal on every staff. A new printed meter
+            // is a candidate start, including a repeat of the very same meter.
+            if(lines>0)sections.add(from);
+            for(int i=from+1;i<lines;i++)if(headers[i].start())sections.add(i);
             // A 12-page import retains only bounded previews, never full photos.
             float factor=Math.min(1f,640f/Math.max(width,height));
             thumb=Bitmap.createBitmap(Math.max(1,Math.round(width*factor)),Math.max(1,Math.round(height*factor)),Bitmap.Config.RGB_565);
@@ -253,6 +297,30 @@ final class LibraryFiles {
             canvas.drawBitmap(jpeg,null,new android.graphics.Rect(0,0,thumb.getWidth(),thumb.getHeight()),new Paint(Paint.FILTER_BITMAP_FLAG));
         }
         int count(){return starts[to+1]-starts[from];}
+        int endOf(int section){return section+1<sections.size()?sections.get(section+1)-1:lines-1;}
+        void select(int section){from=sections.get(section);to=endOf(section);}
+        int exactSection(){
+            int i=sections.indexOf(from);
+            return i>=0&&to==endOf(i)?i:sections.size();
+        }
+        Signature signature(){
+            Signature sig=new Signature();
+            if(lines==0)return sig;
+            // Starting midway through a piece inherits its header, not one
+            // from a different piece or the small introductory exercises.
+            int start=from;
+            while(start>0&&!headers[start].start()&&start!=sections.get(0))start--;
+            if(start<from){
+                sig.include(headers[start]);
+                // If a key change preceded the selected lines, only the last key is relevant.
+                for(int i=start+1;i<from;i++)if(headers[i].fifths!=99)sig.fifths=headers[i].fifths;
+            }
+            for(int line=from;line<=to;line++){
+                if(line>from&&headers[line].start())sig.conflict=true;
+                sig.include(headers[line]);
+            }
+            return sig;
+        }
     }
     private final class Preview extends View {
         final Sheet sheet;
@@ -282,24 +350,104 @@ final class LibraryFiles {
             }
         }
     }
-    private final class Pages {
+    final class Pages {
         final List<File> files=new ArrayList<>();
         final List<Sheet> items=new ArrayList<>();
         final int capacity;
+        final boolean append;
+        final List<String> meters=new ArrayList<>(Arrays.asList("4/4","2/4","3/4","6/8","3/8","2/2","4/2","5/4","6/4","7/4","9/8","12/8"));
         LinearLayout pane;
-        TextView summary;
+        TextView summary,signature;
+        Spinner meter,key;
         Button save;
-        Pages(int capacity){this.capacity=capacity;}
+        boolean conflict,customTitle,settingTitle;
+        int number;
+        EditText title;
+        String fallback;
+        Signature lastSuggestion;
+        void titleField(EditText field){
+            title=field;fallback=field.getText().toString();
+            field.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(android.text.Editable s){if(!settingTitle)customTitle=true;}
+            });
+        }
+        Pages(int capacity,boolean append){this.capacity=capacity;this.append=append;}
         void discard(){for(File tmp:files)if(tmp.isFile())tmp.delete();}
         int count(){int total=0;for(Sheet s:items)total+=s.count();return total;}
-        void bind(AlertDialog dialog){
+        int beats(){return append?score.beats():Integer.parseInt(meter.getSelectedItem().toString().split("/")[0]);}
+        int unit(){return append?score.unit():Integer.parseInt(meter.getSelectedItem().toString().split("/")[1]);}
+        int fifths(){return append?score.fifths():key.getSelectedItemPosition()-7;}
+        String warning(){
+            return append?tr("与当前曲谱的拍号或调号冲突，或选区跨段。建议分次导入。继续将沿用当前曲谱。",
+                    "Conflicting signatures or multiple sections. Import separately if possible. Appending keeps the existing score settings."):
+                    tr("选区跨段或调拍号不一致，建议分次导入。继续将统一使用所选调拍号。",
+                    "Multiple sections or conflicting signatures. Import separately if possible. Continuing applies one meter and key to all.");
+        }
+        void bind(AlertDialog dialog,Runnable submit){
             save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);save.setEnabled(count()<=capacity);
             dialog.setOnDismissListener(d->discard());
+            save.setOnClickListener(v->{
+                Runnable finish=()->{if(dialog.isShowing()){submit.run();dialog.dismiss();}};
+                if(!conflict){finish.run();return;}
+                new AlertDialog.Builder(a).setTitle(tr("确认合并为一首？","Combine into one score?"))
+                    .setMessage(warning()+"\n"+beats()+"/"+unit()+" · "+keyLabel(fifths()))
+                    .setNegativeButton(tr("返回调整","Adjust"),null)
+                    .setPositiveButton(tr("仍然合并","Combine anyway"),(d,w)->finish.run()).show();
+            });
+        }
+        private Spinner option(LinearLayout row,String label,String tag,String[] labels,int selected){
+            LinearLayout box=new LinearLayout(a);box.setOrientation(LinearLayout.VERTICAL);
+            box.addView(a.text(label,13));Spinner s=new Spinner(a);
+            s.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,labels));
+            s.setTag(tag);s.setContentDescription(label);s.setSelection(selected);
+            box.addView(s,-1,a.dp(44));row.addView(box,new LinearLayout.LayoutParams(0,-2,1));return s;
         }
         void addControls(LinearLayout form){
+            if(items.size()==1&&items.get(0).sections.size()>1)items.get(0).select(0);
+            for(Sheet s:items)for(Signature h:s.headers)if(h.beats>0){
+                String time=h.beats+"/"+h.unit;if(!meters.contains(time))meters.add(time);
+            }
             summary=a.text("",14);summary.setTag("scanSummary");form.addView(summary);
+            signature=a.text("",14);signature.setTag("scanSignature");form.addView(signature);
             pane=new LinearLayout(a);pane.setOrientation(LinearLayout.VERTICAL);form.addView(pane);
+            if(!append){
+                LinearLayout row=new LinearLayout(a);form.addView(row,-1,-2);
+                String[] keys=new String[15];for(int i=0;i<keys.length;i++)keys[i]=keyLabel(i-7);
+                meter=option(row,tr("拍号","Meter"),"scanMeter",meters.toArray(new String[0]),0);
+                key=option(row,tr("调号","Key"),"scanKey",keys,7);
+            }
+            updateSignature(true);
             showPage(0);
+        }
+        void updateSignature(boolean reset){
+            Signature sig=new Signature();
+            for(Sheet page:items){
+                Signature part=page.signature();
+                if(sig.number>0&&part.number>0&&sig.number!=part.number)sig.conflict=true;
+                sig.include(part);
+            }
+            number=sig.number;
+            if(title!=null&&!customTitle){
+                String proposed=sig.title==null?fallback:sig.title;
+                if(!proposed.contentEquals(title.getText())){settingTitle=true;title.setText(proposed);settingTitle=false;}
+            }
+            String text=sig.detected();
+            if(append){
+                text+=tr("\n续页沿用：","\nKeeping score: ")+beats()+"/"+unit()+" · "+keyLabel(fifths());
+                sig.include(beats(),unit(),fifths());
+            }else{
+                String time=sig.beats==0?"4/4":sig.beats+"/"+sig.unit;
+                int fifths=sig.fifths==99?0:sig.fifths;
+                if(reset||lastSuggestion==null||sig.beats!=lastSuggestion.beats||sig.unit!=lastSuggestion.unit)
+                    meter.setSelection(meters.indexOf(time));
+                if(reset||lastSuggestion==null||sig.fifths!=lastSuggestion.fifths)key.setSelection(fifths+7);
+                lastSuggestion=sig;
+                if(sig.beats==0||sig.fifths==99)text+=tr("\n临时建议：","\nProvisional: ")+time+" · "+keyLabel(fifths)+tr("，请核对。",". Please check.");
+            }
+            conflict=sig.conflict;
+            signature.setText(conflict?text+"\n"+warning():text);signature.setTextColor(conflict?0xffa44011:0xff00695f);
         }
         void showPage(int index){
             pane.removeAllViews();Sheet sheet=items.get(index);
@@ -314,7 +462,7 @@ final class LibraryFiles {
                 nav.addView(prev);nav.addView(page,new LinearLayout.LayoutParams(0,-2,1));nav.addView(next);pane.addView(nav);
             }
             Preview preview=new Preview(sheet);preview.setTag("scanPreview");
-            pane.addView(preview,-1,a.dp(Math.min(300,Math.max(156,a.getResources().getConfiguration().screenHeightDp/3))));
+            pane.addView(preview,-1,a.dp(Math.min(238,Math.max(115,a.getResources().getConfiguration().screenHeightDp/4))));
             TextView selection=a.text("",14);pane.addView(selection);
             Runnable update=()->{
                 int total=count();boolean fits=total<=capacity;
@@ -334,24 +482,55 @@ final class LibraryFiles {
             update.run();if(sheet.lines<=1)return;
             String[] labels=new String[sheet.lines];
             for(int j=0;j<labels.length;j++)labels[j]=tr("第 "+(j+1)+" 行", "Line "+(j+1));
-            Spinner from=a.spinner(pane,tr("起始谱行","From"),labels,sheet.from);
-            Spinner to=a.spinner(pane,tr("结束谱行","To"),labels,sheet.to);
-            from.setTag("scanFrom");to.setTag("scanTo");
-            from.setContentDescription(tr("起始谱行","First staff line"));to.setContentDescription(tr("结束谱行","Last staff line"));
+            Spinner section;
+            if(items.size()==1&&sheet.sections.size()>1){
+                String[] parts=new String[sheet.sections.size()+1];
+                for(int j=0;j<sheet.sections.size();j++){
+                    int begin=sheet.sections.get(j)+1,end=sheet.endOf(j)+1;
+                    Signature header=sheet.headers[begin-1];
+                    String piece=header.number>0?tr("第 "+header.number+" 首","No. "+header.number):tr("第 "+(j+1)+" 段","Part "+(j+1));
+                    parts[j]=piece+(header.beats>0?" · "+header.beats+"/"+header.unit:"")+tr("（"+begin+"–"+end+" 行）"," (lines "+begin+"–"+end+")");
+                }
+                parts[parts.length-1]=tr("手动选行","Custom lines");
+                section=a.spinner(pane,tr("本页选曲","Piece"),parts,sheet.exactSection());section.setTag("scanSection");
+            }else section=null;
+            LinearLayout range=new LinearLayout(a);pane.addView(range,-1,-2);
+            Spinner from=option(range,tr("起始谱行","From"),"scanFrom",labels,sheet.from);
+            Spinner to=option(range,tr("结束谱行","To"),"scanTo",labels,sheet.to);
             AdapterView.OnItemSelectedListener listener=new AdapterView.OnItemSelectedListener(){
                 public void onNothingSelected(AdapterView<?> parent){}
                 public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
-                    if(parent==from){sheet.from=pos;if(pos>sheet.to){sheet.to=pos;to.setSelection(pos);}}
-                    else {sheet.to=pos;if(pos<sheet.from){sheet.from=pos;from.setSelection(pos);}}
-                    update.run();
+                    // Ignore stale layout callbacks from a previous page or a programmatic change.
+                    if(pos<0||pos!=parent.getSelectedItemPosition()||preview.getParent()!=pane)return;
+                    if(parent==section){
+                        if(pos>=sheet.sections.size()||pos==sheet.exactSection())return;
+                        sheet.select(pos);from.setSelection(sheet.from);to.setSelection(sheet.to);
+                    }else{
+                        if(parent==from){
+                            if(sheet.from==pos)return;
+                            sheet.from=pos;if(pos>sheet.to){sheet.to=pos;to.setSelection(pos);}
+                        }else{
+                            if(sheet.to==pos)return;
+                            sheet.to=pos;if(pos<sheet.from){sheet.from=pos;from.setSelection(pos);}
+                        }
+                        if(section!=null)section.setSelection(sheet.exactSection());
+                    }
+                    updateSignature(parent==section);update.run();
                 }
             };
+            if(section!=null)section.setOnItemSelectedListener(listener);
             from.setOnItemSelectedListener(listener);to.setOnItemSelectedListener(listener);
         }
     }
     private boolean savePages(String key,Pages pages,boolean append,boolean useNotes){
         int first=append?count():0,offset=append?score.size():0;
-        int[][] notes=new int[useNotes?pages.count():0][];
+        int beats=pages.beats(),unit=pages.unit(),fifths=pages.fifths();
+        // One contiguous musical timeline, even if a bar crosses a page boundary.
+        List<Scan.Head> selected=new ArrayList<>();
+        if(useNotes)for(Sheet sheet:pages.items)
+            selected.addAll(sheet.heads.subList(sheet.starts[sheet.from],sheet.starts[sheet.to+1]));
+        int[] pitches=selected.isEmpty()?new int[0]:Scan.applyKey(selected,fifths,beats,unit);
+        int[][] notes=new int[selected.size()][];
         int k=0;
         SharedPreferences.Editor metadata=db.edit().putInt("photos:"+key,first+pages.files.size());
         for(int i=0;i<pages.files.size();i++){
@@ -365,12 +544,12 @@ final class LibraryFiles {
             for(int j=0;j<length;j++){
                 int source=sheet.starts[sheet.from]+j;
                 Scan.Head head=sheet.heads.get(source);
-                notes[k++]=new int[]{head.pitch,head.ticks,first+i,source};
+                notes[k]=new int[]{pitches[k],head.ticks,first+i,source,(offset+k>0&&head.barStart)?1:0,head.join};k++;
             }
         }
         metadata.apply();
         if(append)a.resetSelection();
-        score.importPhotoNotes(key,append,notes);
+        score.importPhotoNotes(key,append,notes,beats,unit,fifths);
         if(append){CatalogStore.markProof(a,key);a.reviewPhoto(first);}
         return true;
     }
@@ -395,23 +574,27 @@ final class LibraryFiles {
             String[] labels=books.toArray(new String[0]);labels[0]=tr("未归类","Unfiled");
             book=a.spinner(form,tr("所属教材","Book"),labels,books.indexOf(targetBook));book.setTag("importBook");
         }else book=null;
-        if(pages!=null)pages.addControls(form);
+        if(pages!=null){field.setTag("scanTitle");pages.titleField(field);pages.addControls(form);}
         if(song!=null)form.addView(a.text(song.notes.length+tr(" 个音符 / 休止 · ", " notes / rests · ")+song.beats+"/"+song.unit+"\n"+song.warning,15));
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(fresh?tr("存入曲库", "Add to library"):tr("编辑曲目信息", "Edit score details")).setView(a.scroll(form)).setNegativeButton(tr("取消", "Cancel"),null).setPositiveButton(tr("保存", "Save"),(d,w)->{
+        Runnable submit=()->{
             String name=field.getText().toString().trim();int pos=grades.getSelectedItemPosition();
             // Saving only the grade must not replace the preset title with its translation.
             if(!fresh&&name.equals(initial))name=a.rawTitle();
             if(fresh)a.saveProgress(); // the import below may rebind the shared ScoreView
             if(pages!=null&&!savePages(key,pages,false,true))return;
-            if(song!=null){score.load(key,null);score.replace(song.notes,song.beats,song.unit,song.fifths);}
+            if(song!=null){score.load(key,null);score.replace(song);}
             db.edit().putString("name:"+key,name.isEmpty()?tr("未命名", "Untitled"):name).putInt("grade:"+key,pos==0?0:pos+2)
                     .putInt("serial",db.getInt("serial",0)+(fresh?1:0)).apply();
             if(fresh){
                 CatalogStore.imported(a,key,books.get(book.getSelectedItemPosition()),pages!=null?1:song!=null?2:3);
+                if(pages!=null&&pages.number>0)CatalogStore.setNumber(a,key,pages.number);
                 a.open(key);
             }else a.refresh();
             if(pages!=null)a.reviewPhoto(0);
-        }).show();
-        if(pages!=null)pages.bind(dialog);
+        };
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(fresh?tr("存入曲库", "Add to library"):tr("编辑曲目信息", "Edit score details"))
+                .setView(a.scroll(form)).setNegativeButton(tr("取消", "Cancel"),null)
+                .setPositiveButton(tr("保存", "Save"),pages==null?(d,w)->submit.run():null).show();
+        if(pages!=null)pages.bind(dialog,submit);
     }
 }

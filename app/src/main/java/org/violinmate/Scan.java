@@ -22,6 +22,17 @@ public final class Scan {
     static final class Head {
         final int pitch;
         int line, ticks=12;
+        int beats,unit,fifths=99,accidental=99;
+        boolean barStart;
+        int join;
+        float staffStart;
+        String title;
+        int number;
+        void copyHeader(Head source){
+            barStart=source.barStart;join=source.join;
+            title=source.title;number=source.number;staffStart=source.staffStart;beats=source.beats;unit=source.unit;
+            fifths=source.fifths;accidental=source.accidental;
+        }
         final float x, y, bottom, gap;
         Head(int pitch, float x, float y, float bottom, float gap) {
             this.pitch = pitch;
@@ -102,6 +113,32 @@ public final class Scan {
 
     private static List<Head> detect(byte[] pixels, int w, int h, int cutoff, float sx, float sy) {
         return new StaffReader(pixels,w,h,cutoff).read(sx,sy);
+    }
+
+    private static final int[] SHARP={5,0,7,2,9,4,11}, FLAT={11,4,9,2,7,0,5};
+    /** Apply the chosen key to all octaves, and local signs only to their own
+     * octave until the bar ends. Reversible: never mutate the source heads. */
+    static int[] applyKey(List<Head> notes,int fifths,int beats,int unit){
+        int[] map=new int[12],out=new int[notes.size()],local=new int[128];
+        for(int j=0;j<Math.min(7,Math.abs(fifths))&&fifths!=99;j++)map[(fifths>0?SHARP:FLAT)[j]]=Integer.signum(fifths);
+        int length=beats>0&&unit>0?Math.max(1,48*beats/unit):48;
+        int[] times=new int[notes.size()],boundaries=new int[notes.size()];
+        for(int i=0;i<notes.size();i++){
+            Head n=notes.get(i);times[i]=n.ticks;boundaries[i]=n.barStart?1:0;
+        }
+        int[] bars=Rhythm.bars(times,boundaries,length);
+        int lastBar=-1;
+        for(int i=0;i<notes.size();i++){
+            Head h=notes.get(i);int pitch=h.pitch;
+            int bar=bars[i];
+            if(bar!=lastBar){java.util.Arrays.fill(local,99);lastBar=bar;}
+            if(pitch>0&&pitch<128){
+                if(h.accidental>=-1&&h.accidental<=1)local[pitch]=h.accidental;
+                int offset=local[pitch]==99?map[pitch%12]:local[pitch];
+                out[i]=Math.max(1,Math.min(127,pitch+offset));
+            }
+        }
+        return out;
     }
 
     /** Smaller preliminary exercises often precede a full-size study on the same page. */

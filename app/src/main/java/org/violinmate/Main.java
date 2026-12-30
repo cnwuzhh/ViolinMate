@@ -121,8 +121,10 @@ public class Main extends Activity {
         CloudSync.watch(this);
         CatalogScreen.restore(this,state);
     }
-    private void immersive(){
-        Window w=getWindow();
+    private void immersive(){immersive(getWindow());}
+    // The full-window library dialog has its own insets controller. Hide bars on
+    // both windows so switching destinations never changes the viewport.
+    static void immersive(Window w){
         if(Build.VERSION.SDK_INT>=30){
             w.setDecorFitsSystemWindows(false);
             WindowInsetsController controller=w.getInsetsController();
@@ -398,17 +400,6 @@ public class Main extends Activity {
         if(dir<0){end=edge;score.selectBar(Math.max(0,score.barNumber(edge)-span));start=score.index();}
         else{start=edge;score.selectBar(Math.min(score.barNumber(score.size()-1),score.barNumber(edge)+span));end=score.barEnd(score.index());}
         markRange();
-    }
-    void meter(){
-        LinearLayout form=new LinearLayout(this);form.setOrientation(1);
-        Spinner beats=spinner(form,tr("每小节拍数","Beats per bar"),new String[]{"1","2","3","4","5","6","7","8","9","10","11","12"},score.beats()-1);
-        Spinner unit=spinner(form,tr("每拍时值","Beat unit"),new String[]{tr("二分音符","Half note"),tr("四分音符","Quarter note"),tr("八分音符","Eighth note"),tr("十六分音符","16th note")},Integer.numberOfTrailingZeros(score.unit())-1);
-        Spinner key=spinner(form,tr("调号","Key"),new String[]{"7♭ · C♭","6♭ · G♭","5♭ · D♭","4♭ · A♭","3♭ · E♭","2♭ · B♭","1♭ · F",tr("无 · C","None · C"),"1♯ · G","2♯ · D","3♯ · A","4♯ · E","5♯ · B","6♯ · F♯","7♯ · C♯"},score.fifths()+7);
-        form.addView(text(tr("调号和拍号保存在本曲，改变调号不移调。","The key and meter are saved with this score. Changing key does not transpose notes."),13));
-        new AlertDialog.Builder(this).setTitle(tr("调号与拍号","Key & meter")).setView(scroll(form)).setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("应用","Apply"),(d,i)->{
-            int b=beats.getSelectedItemPosition()+1,u=2<<unit.getSelectedItemPosition(),f=key.getSelectedItemPosition()-7;
-            if(b!=score.beats()||u!=score.unit()||f!=score.fifths()){score.meter(b,u,f);resetSelection();}
-        }).show();
     }
     void settings(){
         stop();endQuick();LinearLayout form=new LinearLayout(this);form.setOrientation(1);

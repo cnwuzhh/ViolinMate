@@ -22,7 +22,7 @@ final class Studio {
     private final boolean wide,shortWindow,compact;
     final ProofView proof;
     private TextView title,subtitle;
-    private Button previous,next;
+    private Button previous,next,header;
     private int proofPage=-1,rangePage=-1;
     private boolean manualPage;
     private final BitSet checked=new BitSet();
@@ -100,7 +100,7 @@ final class Studio {
             if(edit)outline(fixed(line,a.fold?tr("展开属性","Show tools"):tr("收起属性","Hide tools"),75,a::fold));
             else if(!a.running){if(a.screen==PRACTICE)active(fixed(line,tr("快改","Quick"),54,a::quickEdit),true);outline(fixed(line,a.hasRange()?tr("改选段","Range"):tr("选段","Select"),64,a::chooseRange));}
         }
-        previous=next=null;
+        previous=next=header=null;
         if(edit)editorDock();else practiceDock();
         int topSpace=a.full?0:(info?96:48),bottomSpace=a.full?0:48*bottom.getChildCount();
         int side=edit&&!a.fold&&wide?Math.min(308,a.getResources().getConfiguration().screenWidthDp/3):0;
@@ -150,10 +150,13 @@ final class Studio {
         LinearLayout l=addRow(bottom);
         if(a.writing){key(l,tr("撤销","Undo"),()->a.edit("undo"));key(l,tr("重做","Redo"),()->a.edit("redo"));key(l,tr("清空笔迹","Clear ink"),()->a.edit("clearInk"));primary(key(l,tr("退出手写","Exit ink"),a::handwriting));return;}
         key(l,tr("撤销","Undo"),()->a.edit("undo"));key(l,tr("重做","Redo"),()->a.edit("redo"));
+        header=key(l,HeaderDialog.label(score),()->HeaderDialog.show(a,score,checked::clear));
+        header.setMaxLines(2);header.setIncludeFontPadding(false);header.setPadding(dp(1),0,dp(1),0);
+        header.setTag("scoreHeader");outline(header);header.setTextColor(TEAL);
         if(a.screen==PROOF){
             key(l,tr("上节","Prev bar"),()->jumpBar(-1));key(l,tr("下节","Next bar"),()->jumpBar(1));primary(key(l,tr("确认本节","Confirm"),this::verify));
         }else{
-            key(l,tr("手写","Ink"),a::handwriting);key(l,tr("选段","Select"),a::chooseRange);key(l,tr("拍号调号",wide?"Key & meter":"Key / beat"),a::meter);
+            key(l,tr("手写","Ink"),a::handwriting);key(l,tr("选段","Select"),a::chooseRange);
             if(shortWindow&&wide)key(l,a.fold?tr("展开","Show"):tr("收起","Hide"),a::fold);
         }
         if(wide||a.screen!=PROOF){previous=key(l,tr("上一音",wide?"Prev note":"Prev"),()->a.step(-1));primary(next=key(l,tr("下一音",wide?"Next note":"Next"),()->a.step(1)));}
@@ -203,6 +206,10 @@ final class Studio {
             score.focus(score.barStart(i),score.barEnd(i));locate();
             title.setText(progress+(wide?tr("    已核对 "+checked.cardinality()+" 节","    Checked: "+checked.cardinality()):""));
             subtitle.setText(tr("原图 ","Source ")+(proofPage+1)+" / "+a.files.count());
+        }
+        if(header!=null){
+            String label=HeaderDialog.label(score);
+            header.setText(label);header.setContentDescription(tr("修正谱头、小节线和符梁 · ","Edit meter, key, barlines and beams · ")+label);
         }
         if(a.editing()&&!a.fold)inspector(properties,false);
         if(previous!=null){enable(previous,i>0);enable(next,i<score.size()-1);}

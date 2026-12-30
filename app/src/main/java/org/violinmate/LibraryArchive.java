@@ -424,8 +424,17 @@ final class LibraryArchive {
         String value=db.library.contains("name:"+id)?metadata(s.catalog,true,null):s.catalog;
         local.charge(value);plan.publish.put(key,value);
     }
+    private static boolean legacyId(String id){
+        return !id.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    }
+    private static String alias(String id,String fingerprint){
+        return UUID.nameUUIDFromBytes((id+":"+fingerprint).getBytes(StandardCharsets.UTF_8)).toString();
+    }
     private static Plan plan(Store db,Book incoming)throws IOException{
         Plan plan=new Plan();Map<String,String> existing=new HashMap<>();
+        Map<String,List<String>> byContent=new HashMap<>();
+        Set<String> reserved=new HashSet<>(),used=new HashSet<>();
+        for(Song s:incoming.songs)reserved.add(s.key);
         Set<String> ids=new HashSet<>(),paths=new HashSet<>();
         for(String k:db.library.getAll().keySet()){
             String[] fields=k.split(":",3);
@@ -436,14 +445,29 @@ final class LibraryArchive {
         mergeNames(plan,current,LISTS,current.lists,incoming.lists);
         for(Song local:current.songs){
             for(Page p:local.pages)p.digest=localImage(p,SINK);
-            existing.put(local.fingerprint(),local.key);
+            String value=local.fingerprint();existing.put(local.key,value);
+            byContent.computeIfAbsent(value,k->new ArrayList<>()).add(local.key);
         }
         for(Song s:incoming.songs){
-            String fingerprint=s.fingerprint(),match=existing.get(fingerprint);
+            String fingerprint=s.fingerprint(),match=null;
+            // Reserve exact IDs first. Distinct originals may be byte-identical,
+            // including photos and title; never reuse one for a second entry.
+            if(fingerprint.equals(existing.get(s.key)))match=s.key;
+            else for(String candidate:byContent.getOrDefault(fingerprint,Collections.emptyList())){
+                if(used.contains(candidate))continue;
+                // Old pre-UUID libraries used content to identify remapped copies.
+                // Modern documents only match an ID or its conflict alias.
+                if(alias(s.key,fingerprint).equals(candidate)||alias(candidate,fingerprint).equals(s.key)
+                        ||(!reserved.contains(candidate)&&legacyId(s.key)&&legacyId(candidate))){match=candidate;break;}
+            }
+            if(match!=null)used.add(match);
             if(match!=null){mergeCatalog(plan,current,db,match,s);plan.redirect.put(s.key,match);continue;}
             String id=s.key;
-            while(!available(db,ids,paths,id,s.pages.size()))id=UUID.randomUUID().toString();
-            ids.add(id);existing.put(fingerprint,id);plan.redirect.put(s.key,id);
+            if(!available(db,ids,paths,id,s.pages.size())){
+                id=alias(s.key,fingerprint);
+                while(reserved.contains(id)||!available(db,ids,paths,id,s.pages.size()))id=UUID.randomUUID().toString();
+            }
+            ids.add(id);plan.redirect.put(s.key,id);
             mergeCatalog(plan,current,db,id,s);
             plan.publish.put("name:"+id,s.title);plan.publish.put("grade:"+id,s.grade);plan.publish.put("photos:"+id,s.pages.size());
             for(int j=0;j<s.pages.size();j++){

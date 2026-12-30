@@ -17,7 +17,9 @@ final class ScorePage {
     private final Path path=new Path();
     private ScoreData data;
     Note preview;
-    private float left,right,top;
+    private float margin,right,top;
+    private float left(int r){return margin+(r==0?20:0);}
+    private float endX(int r){return left(r)+widths[r]*(starts[r+1]-starts[r]);}
     float row=1;
     private int[] starts={0,1}, lineOf={0};
     private float[] widths={44};
@@ -28,35 +30,17 @@ final class ScorePage {
     void focus(int first,int last){focusFirst=first;focusLast=last;}
     void layout(ScoreData score,float width) {
         data=score;
-        left=74+Math.abs(data.fifths)*10;
+        margin=54+Math.abs(data.fifths)*10;
         right=width-9;
-        // Keep complete measures together where possible. For oversized bars, break only
-        // when the whole bar cannot fit on a row, and never leave a one-note tail by design.
-        int capacity=Math.max(1,(int)((right-left)/44));
         int size=data.notes.size();
         boolean zoom=focusFirst>=0 && focusFirst<size && focusLast>=focusFirst;
         int n=zoom?Math.min(size,focusLast+1):size;
         starts=new int[size+1];lineOf=new int[size];widths=new float[size];count=0;
         for(int first=zoom?focusFirst:0;first<n;){
-            int remaining=n-first;
-            int required=(remaining+capacity-1)/capacity;
-            int last=Math.min(n,first+capacity);
-            if(last<n){
-                float ideal=remaining/(float)required;
-                float best=Float.MAX_VALUE;
-                for(int j=first+1;j<=Math.min(n-1,first+capacity);j++){
-                    if(data.notes.get(j-1).bar==data.notes.get(j).bar)continue;
-                    int used=j-first;
-                    if(used==1 && capacity>=4 && first>0 && data.notes.get(first-1).bar==data.notes.get(first).bar)continue;
-                    float cost=Math.abs(used-ideal)+(remaining-used>(required-1)*capacity ? capacity*.3f:0);
-                    if(cost<best){best=cost;last=j;}
-                }
-            }
-            if(last<n && last==first+capacity && capacity>=4 && last+1<=n &&
-                    data.notes.get(last-1).bar==data.notes.get(last).bar &&
-                    (last+1==n || data.notes.get(last+1).bar!=data.notes.get(last).bar))last--;
+            float room=Math.max(1,right-left(count));
+            int last=breakBefore(first,n,room);
             starts[count]=first;
-            widths[count]=Math.min(zoom?Float.MAX_VALUE:112,(right-left)/(last-first));
+            widths[count]=Math.min(zoom?Float.MAX_VALUE:112,room/(last-first));
             java.util.Arrays.fill(lineOf,first,last,count);
             first=last;count++;
         }
@@ -64,15 +48,67 @@ final class ScorePage {
         int high=8,low=0;
         for(Note note:data.notes) {high=Math.max(high,note.step);low=Math.min(low,note.step);}
         top=62+(high-8)*5;
-        row=top+85-low*5;
+        float below=85-low*5;
+        // Reserve extra headroom only for exceptional leaps where a group stem
+        // points outward; normal runs keep the same scale and annotation lanes.
+        for(int r=0;r<count;r++)for(int i=starts[r];i<starts[r+1];){
+            int last=beamEnd(i,starts[r+1]);
+            if(last>i){
+                group.place(i,last,-1);
+                top=Math.max(top,group.above-Math.min(group.y1,group.y2));
+                below=Math.max(below,group.below+Math.max(group.y1,group.y2));
+            }
+            i=last+1;
+        }
+        row=top+below;
+    }
+    private boolean barAt(int i){return i==0||data.notes.get(i-1).bar!=data.notes.get(i).bar;}
+    private static int levels(Note n){return n.pitch==0?0:n.base()<=3?2:n.base()<=6?1:0;}
+    private boolean connected(int i){
+        Note n=data.notes.get(i);
+        return n.beamNext && levels(n)>0 && !barAt(i+1) && levels(data.notes.get(i+1))>0;
+    }
+    private int beamEnd(int i,int limit){while(i+1<limit&&connected(i))i++;return i;}
+    // Prefer complete measures. Only when a measure cannot fit at the normal
+    // spacing allow a slightly tighter row, then prefer a break between beams.
+    private int breakBefore(int first,int n,float room){
+        int capacity=Math.max(1,(int)(room/44)),remaining=n-first;
+        if(remaining<=capacity)return n;
+        int rows=(remaining+capacity-1)/capacity;
+        float ideal=remaining/(float)rows,best=Float.MAX_VALUE;
+        int last=first;
+        for(int j=first+1;j<=first+capacity;j++)if(barAt(j)){
+            int used=j-first;
+            float cost=Math.abs(used-ideal)+(remaining-used>(rows-1)*capacity ? capacity*.3f:0);
+            if(cost<best){best=cost;last=j;}
+        }
+        if(last!=first)return last;
+        int tight=Math.min(n,first+(int)(room/36));
+        // A plain beamed run has neither flags nor accidentals to clear.
+        // On a 360dp phone this can save a whole extra row per measure.
+        int compact=Math.min(n,first+(int)(room/32));
+        if(compact>tight)for(int j=first;j<compact;j++){
+            Note note=data.notes.get(j);
+            if(note.accidental!=0||note.dotted()||note.position>0||note.region>0)break;
+            if(!(j>first&&connected(j-1))&&!(j+1<n&&connected(j)))break;
+            tight=Math.max(tight,j+1);
+            if(j+1==n||barAt(j+1))break;
+        }
+        for(int j=first+capacity+1;j<=tight;j++)if(j==n||barAt(j))return j;
+        int limit=first+capacity;
+        for(int j=limit;j>first;j--)if(!connected(j-1))return j;
+        // Even a single group is wider than the viewport. Keep both fragments
+        // playable, avoiding a lone last note wherever the width permits.
+        for(int j=limit+1;j<=tight;j++)if(j==n||!connected(j-1))return j;
+        return capacity>=3&&(limit+1==n||!connected(limit))?limit-1:limit;
     }
     int rows() { return data==null?0:count; }
     int line(int i){return lineOf[ScoreData.bound(i,0,lineOf.length-1)];}
     float staff(int r) { return r*row+top; }
-    float x(int i) { int r=line(i);return left+(i-starts[r]+.5f)*widths[r]; }
+    float x(int i) { int r=line(i);return left(r)+(i-starts[r]+.5f)*widths[r]; }
     int hit(float px,float py) {
         int r=ScoreData.bound((int)(py/row),0,rows()-1);
-        return ScoreData.bound(starts[r]+(int)((px-left)/widths[r]),starts[r],starts[r+1]-1);
+        return ScoreData.bound(starts[r]+(int)((px-left(r))/widths[r]),starts[r],starts[r+1]-1);
     }
     float headY(int i){return staff(line(i))+(8-data.notes.get(i).step)*5;}
     boolean onHead(int i,float px,float py,float radius){
@@ -85,7 +121,7 @@ final class ScorePage {
     private void label(Canvas c,String text,float x,float y,int color,float size) {
         pen(color,0);p.setTextSize(size);c.drawText(text,x,y,p);
     }
-    private void clef(Canvas c,float y) {
+    private void clef(Canvas c,float y,int r) {
         c.save(); c.translate(25,y);
         pen(INK,2.2f);
         path.reset(); path.moveTo(1,37); path.cubicTo(-14,29,2,15,10,26);
@@ -97,8 +133,10 @@ final class ScorePage {
             int step=sharp?SHARP[i]:FLAT[i];
             accidental(c,sharp?1:-1,49+i*10,y+(8-step)*5,INK);
         }
-        label(c,String.valueOf(data.beats),left-15,y+17,INK,18);
-        label(c,String.valueOf(data.unit),left-15,y+37,INK,18);
+        if(r==0){
+            label(c,String.valueOf(data.beats),left(0)-15,y+17,INK,18);
+            label(c,String.valueOf(data.unit),left(0)-15,y+37,INK,18);
+        }
     }
     // Vector marks avoid missing musical glyphs on some Android system fonts.
     private void accidental(Canvas c,int type,float x,float y,int color) {
@@ -128,22 +166,32 @@ final class ScorePage {
                 pen(0xffd7f3eb,0);c.drawRoundRect(l,base+5,l+cell,base+row-6,8,8,p);
                 pen(TEAL,2);c.drawLine(l+5,base+row-7,l+cell-5,base+row-7,p);
             }
+            float endOfStaff=endX(r);
             pen(0xff82909a,.9f);
-            for(int j=0;j<5;j++)c.drawLine(9,y+j*10,right,y+j*10,p);
-            c.drawLine(9,y,9,y+40,p);
-            if(limit==data.notes.size() || data.notes.get(limit).bar!=data.notes.get(limit-1).bar)c.drawLine(right,y,right,y+40,p);
-            if(limit==data.notes.size()){pen(INK,2.8f);c.drawLine(right-4,y,right-4,y+40,p);}
-            clef(c,y);
-            for(int i=start;i<limit;i++) {
-                float x=x(i);
-                Note n=data.notes.get(i);
-                if(i==start || n.bar!=data.notes.get(i-1).bar) {
-                    float line=x-cell/2;
-                    if(i>start){pen(INK,1.1f);c.drawLine(line,y,line,y+40,p);}
-                    label(c,String.valueOf(n.bar+1),i==start?20:line,y-11,0xff607981,10);
+            for(int j=0;j<5;j++)c.drawLine(9,y+j*10,endOfStaff,y+j*10,p);
+            if(barAt(start))c.drawLine(9,y,9,y+40,p);
+            // A viewport, excerpt or system break is not a musical barline.
+            if(limit==data.notes.size()){
+                pen(INK,1.2f);c.drawLine(endOfStaff-5,y,endOfStaff-5,y+40,p);
+                pen(INK,3.1f);c.drawLine(endOfStaff,y,endOfStaff,y+40,p);
+            }else if(barAt(limit)){
+                pen(INK,1.25f);c.drawLine(endOfStaff,y,endOfStaff,y+40,p);
+            }
+            clef(c,y,r);
+            for(int i=start;i<limit;){
+                int last=beamEnd(i,limit);
+                if(barAt(i)) {
+                    float line=x(i)-cell/2;
+                    if(i>start){pen(INK,1.25f);c.drawLine(line,y,line,y+40,p);}
+                    label(c,String.valueOf(data.notes.get(i).bar+1),i==start?19:line,y-(i==start?23:11),0xff607981,10);
                 }
-                if(focusFirst<0 && (i==a || i==b))label(c,i==a?(a==b?"AB":"A"):"B",x-15,base+15,GOLD,10);
-                drawNote(c,i==cursor&&preview!=null?preview:n,x,y,base,i==cursor,cell);
+                if(last>i)group.place(i,last,cursor);
+                for(int j=i;j<=last;j++){
+                    if(focusFirst<0 && (j==a || j==b))label(c,j==a?(a==b?"AB":"A"):"B",x(j)-15,base+15,GOLD,10);
+                    drawNote(c,shown(j,cursor),x(j),y,base,j==cursor,cell,last>i);
+                }
+                if(last>i)group.draw(c,i,last,y,cursor);
+                i=last+1;
             }
             // Draw one continuous arc for each run, carrying it across line/page breaks.
             int i=start;
@@ -152,7 +200,7 @@ final class ScorePage {
                 int j=i;
                 while(j<limit && data.notes.get(j).slur)j++;
                 if(carry || j!=i) {
-                    float l=carry?left:x(i),h=j==limit?right:x(j),sy=base+row-32;
+                    float l=carry?left(r):x(i),h=j==limit?endOfStaff:x(j),sy=base+row-32;
                     pen(TEAL,1.5f);path.reset();path.moveTo(l,sy);
                     path.quadTo((l+h)/2,sy+14,h,sy);c.drawPath(path,p);
                 }
@@ -172,7 +220,73 @@ final class ScorePage {
         for(int i=2;i<s.xy.size();i+=2)path.lineTo(x+s.xy.get(i),y+s.xy.get(i+1));
         c.drawPath(path,p);
     }
-    private void drawNote(Canvas c,Note n,float x,float staff,float base,boolean active,float cell) {
+    private Note shown(int i,int cursor){return i==cursor&&preview!=null?preview:data.notes.get(i);}
+    private static final float STEM_X=5.7f,BEAM=4.3f,SECOND=7.6f;
+    // One scratch geometry per page; the cursor can move a pitch without
+    // rebuilding the layout or changing the prepared musical grouping.
+    private final Beam group=new Beam();
+    private final class Beam {
+        int dir;
+        float x1,x2,y1,y2,slope,above,below;
+        float stem(int i){return x(i)-dir*STEM_X;}
+        float edge(float x){return y1+(x-x1)*slope;}
+        void place(int first,int last,int cursor){
+            int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE,sum=0;
+            above=23;below=12;
+            for(int i=first;i<=last;i++){
+                Note n=shown(i,cursor);
+                low=Math.min(low,n.step);high=Math.max(high,n.step);sum+=n.step-4;
+                if(n.finger>=0||n.position>0)above=Math.max(above,40);
+                if(n.triplet())above=55;
+                if(n.region>0)below=Math.max(below,26);
+                if(n.slur||i>0&&data.notes.get(i-1).slur)below=38;
+            }
+            // Outer notes decide the common stem direction; use the group's
+            // center of gravity to resolve symmetric intervals.
+            dir=low+high>8||low+high==8&&sum>=0?1:-1;
+            x1=stem(first);x2=stem(last);
+            float span=x2-x1,limit=Math.min(10,span*.19f);
+            float rise=(shown(first,cursor).step-shown(last,cursor).step)*2.4f;
+            slope=Math.max(-limit,Math.min(limit,rise))/span;
+            // Fit the beam to the closest note, keeping secondary beams clear
+            // of heads, and take stems at least as far as the middle staff line.
+            float reach=Float.NEGATIVE_INFINITY;
+            for(int i=first;i<=last;i++){
+                Note n=shown(i,cursor);
+                float y=(8-n.step)*5;
+                float outer=Math.max(20*dir,y*dir+(levels(n)==2?32:29));
+                reach=Math.max(reach,outer-dir*(stem(i)-x1)*slope);
+            }
+            y1=dir*reach;y2=edge(x2);
+        }
+        void strip(Canvas c,float start,float end,float staff,float offset){
+            float l=start-.8f,r=end+.8f;
+            float a=staff+edge(l)-dir*offset,b=staff+edge(r)-dir*offset;
+            pen(INK,0);path.reset();path.moveTo(l,a);path.lineTo(r,b);
+            path.lineTo(r,b-dir*BEAM);path.lineTo(l,a-dir*BEAM);path.close();c.drawPath(path,p);
+        }
+        void draw(Canvas c,int first,int last,float staff,int cursor){
+            for(int i=first;i<=last;i++){
+                float x=stem(i),y=staff+(8-shown(i,cursor).step)*5;
+                pen(i==cursor?TEAL:INK,1.6f);c.drawLine(x,y,x,staff+edge(x)-dir,p);
+            }
+            strip(c,x1,x2,staff,0);
+            for(int i=first;i<=last;i++){
+                if(levels(data.notes.get(i))<2)continue;
+                int j=i;
+                while(j<last&&levels(data.notes.get(j+1))==2)j++;
+                if(j>i)strip(c,stem(i),stem(j),staff,SECOND);
+                else {
+                    // A lone sixteenth among eighths has a short inward hook.
+                    float x=stem(i),hook=Math.min(13,(x2-x1)/(last-first)*.35f);
+                    boolean back=i==last||i>first&&data.notes.get(i-1).dotted();
+                    strip(c,back?x-hook:x,back?x:x+hook,staff,SECOND);
+                }
+                i=j;
+            }
+        }
+    }
+    private void drawNote(Canvas c,Note n,float x,float staff,float base,boolean active,float cell,boolean beamed) {
         int color=active?TEAL:INK,len=n.base(),s=n.step;
         float y=staff+(8-s)*5;
         if(n.triplet())label(c,"3",x,base+50,INK,12);
@@ -184,9 +298,9 @@ final class ScorePage {
         if(n.accidental!=0)accidental(c,n.accidental,x-14,y,color);
         c.save();c.rotate(-20,x,y);pen(color,len>=24?2:0);
         c.drawOval(x-6.4f,y-4.1f,x+6.4f,y+4.1f,p);c.restore();
-        if(len<48) {
+        if(len<48&&!beamed) {
             int dir=s>=4?1:-1;
-            float sx=x-dir*5.7f,sy=y+dir*29;
+            float sx=x-dir*STEM_X,sy=y+dir*29;
             pen(color,1.6f);c.drawLine(sx,y,sx,sy,p);
             for(int j=0;j<(len<=3?2:len<=6?1:0);j++) {
                 float y0=sy-dir*j*7;

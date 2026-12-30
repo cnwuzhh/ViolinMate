@@ -26,14 +26,14 @@ final class CatalogScreen {
     final boolean phone,wide,shortScreen;
     final LinkedHashSet<String> selected=new LinkedHashSet<>();
     final List<Item> rows=new ArrayList<>(),items=new ArrayList<>();
-    final Map<String,String> titles=new HashMap<>();
+    final Map<String,String> titles=new HashMap<>(),markers=new HashMap<>();
     final Map<String,Integer> grades=new HashMap<>(),counts=new HashMap<>();
     final Map<String,Long> times=new HashMap<>();
     final int[] totals=new int[8];
     final String[] categories={tr("全部曲目","All scores"),tr("最近打开","Recent"),tr("我的收藏","Favorites"),tr("待校对","To check"),tr("编辑草稿","Drafts"),tr("练习单","Practice lists"),tr("回收站","Trash")};
     int tab,filter,sort,grade=-1,status=-1,source=-1;
     String book="",queue=DEFAULT,focus="",query="";
-    boolean selecting;
+    boolean selecting,keyboardOpen;
     LinearLayout root,body,main,rail,context,controls,bulk,head;
     EditText search;
     ListView list;
@@ -66,19 +66,39 @@ final class CatalogScreen {
             position=state.getInt("position");offset=state.getInt("offset");
             if(state.getStringArrayList("selected")!=null)selected.addAll(state.getStringArrayList("selected"));selecting=!selected.isEmpty();
         }
-        window=new Dialog(a,android.R.style.Theme_Material_Light_NoActionBar){@Override public void onBackPressed(){back();}};
+        window=new Dialog(a,android.R.style.Theme_Material_Light_NoActionBar){
+            @Override public void onBackPressed(){back();}
+            @Override public void onWindowFocusChanged(boolean focused){
+                super.onWindowFocusChanged(focused);
+                if(focused)Main.immersive(getWindow());
+            }
+        };
         active.put(a,this);
         window.setOnDismissListener(d->{handler.removeCallbacks(runSearch);if(active.get(a)==this)active.remove(a);});
         window.setCanceledOnTouchOutside(false);
         build();window.setContentView(root);
-        if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((view,insets)->{
-            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
+        // Do not relayout when a swipe temporarily reveals the system bars.
+        // Reserve only the same cutout as practice plus any search keyboard.
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            int l=0,t=0,r=0,b=0;
+            if(Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+                DisplayCutout cut=insets.getDisplayCutout();
+                l=cut.getSafeInsetLeft();t=cut.getSafeInsetTop();r=cut.getSafeInsetRight();b=cut.getSafeInsetBottom();
+            }
+            if(Build.VERSION.SDK_INT>=30){
+                int keyboard=insets.getInsets(WindowInsets.Type.ime()).bottom;
+                b=Math.max(b,keyboard);
+                // Some IMEs reveal navigation without changing window focus.
+                if(keyboardOpen&&keyboard==0)view.post(()->{if(window.isShowing())Main.immersive(window.getWindow());});
+                keyboardOpen=keyboard>0;
+            }
+            view.setPadding(l,t,r,b);return insets;
         });
-        window.show();
-        Window w=window.getWindow();w.setLayout(-1,-1);w.setStatusBarColor(WHITE);w.setNavigationBarColor(WHITE);
-        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        Window w=window.getWindow();w.setLayout(-1,-1);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        Main.immersive(w);
+        window.show();
+        Main.immersive(w);
         if(position>0||offset!=0)list.setSelectionFromTop(position,offset);
     }
     void dismiss(){active.remove(a);handler.removeCallbacks(runSearch);actions.close();window.dismiss();}
@@ -113,6 +133,23 @@ final class CatalogScreen {
     void tag(View v,String key){v.setTag(key);}
     void toast(String s){Toast.makeText(a,s,Toast.LENGTH_SHORT).show();}
     String titleOf(Item m){return titles.get(m.id);}
+    // Display-only, never used as a lookup key or written into titles. Group
+    // before filtering so the identifier is stable across search and Trash.
+    private void markNames(){
+        markers.clear();
+        Map<String,List<String>> groups=new HashMap<>();
+        for(Item item:items)groups.computeIfAbsent(titleOf(item),t->new ArrayList<>()).add(item.id);
+        for(List<String> ids:groups.values())if(ids.size()>1){
+            Collections.sort(ids);
+            Set<Integer> used=new HashSet<>();
+            for(String id:ids){
+                int n=id.hashCode()&0xfffff;
+                while(!used.add(n))n=(n+1)&0xfffff;
+                markers.put(id,String.format(Locale.ROOT,"#%05X  ",n));
+            }
+        }
+    }
+    String marker(Item m){return markers.getOrDefault(m.id,"");}
     String groupOf(Item m){return m.book.isEmpty()?tr("未归类","Unfiled"):m.book;}
     long recent(Item m){return times.get(m.id);}
     void launch(Item m,boolean resume,boolean proof){dismiss();a.openFromCatalog(m.id,resume,proof);}
@@ -189,12 +226,14 @@ final class CatalogScreen {
             String haystack=titleOf(m)+" "+groupOf(m)+" "+m.composer+" "+m.tags+" "+m.kind+" "+m.op+" "+m.source()+" "+m.number+" "+g+"级";
             if(key.isEmpty()||haystack.toLowerCase(Locale.ROOT).contains(key))rows.add(m);
         }
+        markNames();
         Comparator<Item> name=(l,r)->titleOf(l).compareToIgnoreCase(titleOf(r));
         Comparator<Item> order=Comparator.comparingInt((Item m)->m.number==0?Integer.MAX_VALUE:m.number).thenComparing(name);
         if(sort==1)order=Comparator.comparingInt((Item m)->grades.get(m.id)).thenComparing(name);
         else if(sort==2)order=name;
         else if(sort==3||filter==RECENT)order=Comparator.comparingLong((Item m)->recent(m)).reversed().thenComparing(name);
-        rows.sort(order);Set<String> visible=new HashSet<>();for(Item m:rows)visible.add(m.id);selected.retainAll(visible);
+        // Equal titles are independent scores. Also keep their positions stable on reload.
+        rows.sort(order.thenComparing(m->m.id));Set<String> visible=new HashSet<>();for(Item m:rows)visible.add(m.id);selected.retainAll(visible);
         if(!visible.contains(focus))focus=rows.isEmpty()?"":rows.get(0).id;
         renderControls();renderHead();renderContext();renderBulk();adapter.notifyDataSetChanged();list.setSelectionFromTop(first,top);
     }
@@ -259,14 +298,14 @@ final class CatalogScreen {
     }
     private void hero(Item m){
         if(shortScreen){
-            LinearLayout compact=line();head.addView(compact);weight(compact,title(titleOf(m),16));
+            LinearLayout compact=line();head.addView(compact);weight(compact,title(marker(m)+titleOf(m),16));
             Button start=button(tr("继续练习","Resume"),()->launch(m,true,false),1);tag(start,"catResume");compact.addView(start);return;
         }
         space(head,10);LinearLayout r=phone?col():line();r.setBackground(bg(0xffeaf0fd,false));pad(r,16,14);head.addView(r,-1,-2);
         LinearLayout copy=col();if(phone)r.addView(copy,-1,-2);else weight(r,copy);
         int bar=store.device.getInt("bar:"+m.id,0)+1;
         copy.addView(text(tr("上次停在第 "+bar+" 小节","Last position: bar "+bar),14,0xff305686,false));space(copy,5);
-        copy.addView(title(titleOf(m),phone?19:22));copy.addView(text(groupOf(m),14,DIM,false));space(copy,10);
+        copy.addView(title(titleOf(m),phone?19:22));copy.addView(text(marker(m)+groupOf(m),14,DIM,false));space(copy,10);
         Button start=button(tr("继续练习","Resume"),()->launch(m,true,false),1);tag(start,"catResume");start.setBackground(bg(0xff234981,false));copy.addView(start);
         space(r,10);View music=CatalogArt.preview(a,m.id,false);
         if(phone)r.addView(music,-1,dp(98));else r.addView(music,new LinearLayout.LayoutParams(0,dp(116),1));
@@ -277,10 +316,10 @@ final class CatalogScreen {
         if(tab==1){
             context.addView(title(listLabel(queue),19));context.addView(button(tr("切换 / 管理练习单","Manage lists"),()->actions.lists(),0));rule(context);
             ArrayList<Item> members=new ArrayList<>();for(Item m:items)if(belongs(m,QUEUE))members.add(m);
-            members.sort(Comparator.comparingInt((Item m)->m.number==0?Integer.MAX_VALUE:m.number).thenComparing(this::titleOf,String.CASE_INSENSITIVE_ORDER));
+            members.sort(Comparator.comparingInt((Item m)->m.number==0?Integer.MAX_VALUE:m.number).thenComparing(this::titleOf,String.CASE_INSENSITIVE_ORDER).thenComparing(m->m.id));
             int i=0;for(Item m:members){
                 LinearLayout r=line();context.addView(r,-1,-2);r.addView(text(String.valueOf(++i)+"  ",17,DIM,true));
-                Button open=button(titleOf(m),()->actions.details(m),0);open.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);weight(r,open);
+                Button open=button(marker(m)+titleOf(m),()->actions.details(m),0);open.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);weight(r,open);
                 r.addView(icon("−",tr("移出练习单","Remove from list"),()->actions.membership(Collections.singleton(m.id),queue,false)),dp(40),dp(48));rule(context);
                 if(i==12)break;
             }
@@ -311,14 +350,14 @@ final class CatalogScreen {
             Item m=rows.get(i);LinearLayout outer=col(),r=line();outer.addView(r,-1,-2);rule(outer);pad(r,2,7);tag(outer,"catRow:"+m.id);
             boolean checked=selected.contains(m.id),manage=tab==2;
             if(checked||manage&&context!=null&&!selecting&&focus.equals(m.id))r.setBackgroundColor(MINT);
-            if(selecting||manage){Button check=icon(checked?"☑":"□",tr("选择 ","Select ")+titleOf(m),()->toggle(m.id));tag(check,"catCheck:"+m.id);r.addView(check,dp(42),dp(48));}
+            if(selecting||manage){Button check=icon(checked?"☑":"□",tr("选择 ","Select ")+marker(m)+titleOf(m),()->toggle(m.id));tag(check,"catCheck:"+m.id);r.addView(check,dp(42),dp(48));}
             else if(width>=460){r.addView(CatalogArt.preview(a,m.id,true),dp(80),dp(52));space(r,12);}
             LinearLayout desc=col();weight(r,desc);desc.setMinimumHeight(dp(54));desc.setGravity(Gravity.CENTER_VERTICAL);
             String prefix=m.number==0||titleOf(m).matches("^(第\\s*"+m.number+"\\s*首|"+m.number+"[.、 ]).*" )?"":m.number+". ";desc.addView(title(prefix+titleOf(m),phone?15:16));space(desc,4);
             int g=grades.get(m.id);String label=states()[m.state];
-            String meta=groupOf(m)+(g==0?"":"   "+tr(g+" 级","Grade "+g))+(store.drafts.contains(m.id)?tr("   草稿","   Draft"):"");
+            String meta=marker(m)+groupOf(m)+(g==0?"":"   "+tr(g+" 级","Grade "+g))+(store.drafts.contains(m.id)?tr("   草稿","   Draft"):"");
             if(width<400)meta+="   "+label;
-            TextView sub=text(meta,13,DIM,false);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);desc.addView(sub);
+            TextView sub=text(meta,13,DIM,false);tag(sub,"catMeta:"+m.id);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);desc.addView(sub);
             if(manage&&!phone)r.addView(text(m.source(),13,DIM,false),dp(100),-2);
             if(width>=400){TextView status=text(label,12,m.state==PROOF?0xff854708:GREEN,true);status.setBackground(bg(m.state==PROOF?0xffffefda:MINT,false));status.setGravity(Gravity.CENTER);r.addView(status,dp(78),dp(28));space(r,4);}
             if(!m.trash&&!selecting){Button star=icon(m.fav?"★":"☆",m.fav?tr("取消收藏","Unfavorite"):tr("收藏","Favorite"),()->{store.change(Collections.singleton(m.id),v->v.fav=!v.fav);refresh(true);});star.setTextColor(m.fav?0xffa9630f:DIM);tag(star,"catFav:"+m.id);r.addView(star,dp(42),dp(46));}

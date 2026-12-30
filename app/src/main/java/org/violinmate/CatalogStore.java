@@ -69,6 +69,9 @@ final class CatalogStore {
         CatalogStore store=new CatalogStore(c);
         if(id!=null&&new Item(store.db,id).state==PROOF)store.change(Collections.singleton(id),m->m.state=LEARNING);
     }
+    static void setNumber(Context c,String id,int number){
+        if(number>0&&number<=999999)new CatalogStore(c).change(Collections.singleton(id),m->m.number=number);
+    }
     static void markProof(Context c,String id){new CatalogStore(c).change(Collections.singleton(id),m->m.state=PROOF);}
     static void imported(Context c,String id,String book,int source){
         CatalogStore store=new CatalogStore(c);

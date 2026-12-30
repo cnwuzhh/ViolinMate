@@ -81,6 +81,17 @@ public class LibraryArchiveTest {
         assertFalse(target.prefs(LIB).contains("password"));assertArrayEquals(ONE,Files.readAllBytes(target.image("m",0).toPath()));
         assertArrayEquals(TWO,Files.readAllBytes(target.image("m",1).toPath()));assertEquals(2,target.dir.list().length);
     }
+    @Test public void duplicateNamesAndIdenticalScoresRemainSeparateById()throws Exception{
+        Device a=new Device(),b=new Device();String first=UUID.randomUUID().toString(),second=UUID.randomUUID().toString();
+        a.song(first,69);a.song(second,69);
+        a.prefs(LIB).edit().putString("catalog:"+first,"{\"fav\":true}").putString("catalog:"+second,"{\"trash\":true}").commit();
+        b.song(UUID.randomUUID().toString(),69);LibraryArchive.write(a,zip);
+        assertEquals(2,LibraryArchive.restore(b,zip));assertEquals(0,LibraryArchive.restore(b,zip));
+        assertEquals(3,b.prefs(SCORE).getAll().size());
+        assertEquals("{\"fav\":true}",b.prefs(LIB).getString("catalog:"+first,null));
+        assertEquals("{\"trash\":true}",b.prefs(LIB).getString("catalog:"+second,null));
+        LibraryArchive.write(b,zip);assertEquals(1,LibraryArchive.restore(a,zip));assertEquals(0,LibraryArchive.restore(a,zip));
+    }
     @Test public void conflictAndRoundTripAcrossDevices()throws Exception{
         target.song("m",65);target.prefs(LIB).edit().putInt("tempo",120).putInt("serial",10).commit();
         String old=target.prefs(SCORE).getString("m","");assertEquals(1,LibraryArchive.restore(target,zip));

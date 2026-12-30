@@ -132,6 +132,91 @@ public class DocumentsTest {
         ScoreData restored=ScoreData.decode(a.getSharedPreferences("violin_score_v1",0).getString("test-ink",null));
         assertEquals(1,restored.ink.size());assertEquals(0,restored.ink.get(0).anchor);assertEquals(ink.xy,restored.ink.get(0).xy);
     }
+    private static Scan.Head head(int line,int midi,int beats,int unit,int fifths){
+        Scan.Head h=new Scan.Head(midi,80,55+line*80,70+line*80,10);
+        h.line=line;h.beats=beats;h.unit=unit;h.fifths=fifths;h.ticks=12;return h;
+    }
+    // Synthetic detections exercise the UI and persistence independently of OCR.
+    private static void sheet(Main a,LibraryFiles.Pages pages,Scan.Head... heads)throws Exception{
+        Bitmap image=Bitmap.createBitmap(320,360,Bitmap.Config.ARGB_8888);image.eraseColor(Color.WHITE);
+        File tmp=File.createTempFile("synthetic-",".jpg",a.getCacheDir());
+        try(FileOutputStream out=new FileOutputStream(tmp)){assertTrue(image.compress(Bitmap.CompressFormat.JPEG,90,out));}
+        pages.files.add(tmp);pages.items.add(new LibraryFiles.Sheet(image,java.util.Arrays.asList(heads)));image.recycle();
+    }
+    private static void showImport(LibraryFiles files,LibraryFiles.Pages pages)throws Exception{
+        java.lang.reflect.Method show=LibraryFiles.class.getDeclaredMethod("info",boolean.class,LibraryFiles.Pages.class,MusicXml.Song.class);
+        show.setAccessible(true);show.invoke(files,true,pages,null);Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    private static String label(String tag){return ((TextView)control(tag)).getText().toString();}
+    private static int index(String tag){return ((Spinner)control(tag)).getSelectedItemPosition();}
+    @Test @Config(qualifiers="zh") public void printedStartsSelectOnlyOnePartAndRetainItsSourceIndices()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        LibraryFiles.Pages pages=files.new Pages(4096,false);
+        Scan.Head first=head(0,65,4,4,0),next=head(2,65,2,4,1);
+        first.title="Andante";first.number=17;next.title="Vivace";next.number=18;
+        sheet(a,pages,first,head(1,67,0,0,99),next,head(2,67,0,0,99),head(3,65,0,0,99));
+        showImport(files,pages);assertEquals(0,index("scanFrom"));assertEquals(1,index("scanTo"));
+        assertEquals("Andante",label("scanTitle"));assertTrue(label("scanSignature").contains("4/4"));
+        assertTrue(label("scanSignature").contains("无升降"));assertEquals(0,pages.fifths());
+        choose("scanSection",1);assertEquals(2,index("scanFrom"));assertEquals(3,index("scanTo"));
+        assertEquals("Vivace",label("scanTitle"));assertTrue(label("scanSignature").contains("2/4"));
+        assertTrue(label("scanSignature").contains("1 升"));assertEquals(1,pages.fifths());
+        ((TextView)control("scanTitle")).setText("我的练习");choose("scanSection",0);choose("scanSection",1);
+        assertEquals("我的练习",label("scanTitle"));
+        choose("scanFrom",3);assertEquals(2,pages.beats());assertEquals(1,pages.fifths());assertFalse(pages.conflict);
+        choose("scanSection",1);accept();assertEquals(3,v.size());assertEquals(66,v.target());assertEquals(1,v.barNumber(2));
+        assertEquals("我的练习",a.rawTitle());assertEquals(18,new CatalogStore.Item(a.getSharedPreferences("library",0),a.id).number);
+        assertEquals(2,v.sourceAt(0));assertEquals(4,v.sourceAt(2));assertEquals(3,files.noteCount(0));
+        String key=a.id;a.finishEdit(true,Studio.PRACTICE);a.open(key);assertEquals(2,v.beats());assertEquals(4,v.unit());
+        assertEquals(1,v.fifths());assertEquals(66,v.notes()[2][0]);assertEquals(4,v.sourceAt(2));assertEquals(1,v.barNumber(2));
+    }
+    @Test @Config(qualifiers="en") public void unknownHeaderAllowsOverridesAndOneAccidentalAcrossPages()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        LibraryFiles.Pages pages=files.new Pages(4096,false);
+        Scan.Head natural=head(0,65,0,0,99);natural.accidental=0;
+        sheet(a,pages,natural);sheet(a,pages,head(0,65,0,0,99),head(1,65,0,0,99));
+        showImport(files,pages);String preview=label("scanSignature");
+        assertTrue(preview,preview.contains("Meter: not detected")&&preview.contains("Key: not detected"));
+        assertTrue(preview,preview.contains("4/4")&&preview.contains("No sharps/flats")&&preview.contains("check"));
+        choose("scanMeter",pages.meters.indexOf("2/4"));choose("scanKey",8);turn("scanNext");
+        assertEquals(2,pages.beats());assertEquals(1,pages.fifths());accept();
+        assertEquals(2,v.beats());assertEquals(1,v.fifths());assertEquals(65,v.notes()[0][0]);
+        assertEquals(65,v.notes()[1][0]);assertEquals(66,v.notes()[2][0]);assertEquals(1,v.photoAt(1));assertEquals(0,v.sourceAt(1));
+    }
+    @Test @Config(qualifiers="zh") public void crossingHeadersRequiresConfirmationAndCanBeAdjusted()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        LibraryFiles.Pages pages=files.new Pages(4096,false);
+        sheet(a,pages,head(0,65,4,4,0),head(1,65,2,4,1));showImport(files,pages);
+        String initial=a.id;choose("scanTo",1);assertTrue(pages.conflict);assertTrue(label("scanSignature").contains("分次导入"));
+        AlertDialog importDialog=ShadowAlertDialog.getLatestAlertDialog();accept();
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();assertNotSame(importDialog,confirm);
+        assertEquals(initial,a.id);assertTrue(importDialog.isShowing());assertTrue(pages.files.get(0).isFile());
+        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Spinner from=importDialog.getWindow().getDecorView().findViewWithTag("scanFrom");from.setSelection(1);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();assertFalse(pages.conflict);assertEquals(2,pages.beats());
+        importDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1,v.size());assertEquals(66,v.target());assertEquals(1,v.sourceAt(0));
+    }
+    @Test public void multiPageDoesNotAutoSplitAndAppendCannotChangeSignature()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        LibraryFiles.Pages pages=files.new Pages(4096,false);
+        sheet(a,pages,head(0,65,4,4,0),head(1,65,2,4,1));sheet(a,pages,head(0,65,3,8,-1));showImport(files,pages);
+        assertEquals(3,pages.count());assertNull(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView().findViewWithTag("scanSection"));
+        assertTrue(pages.conflict);choose("scanTo",0);assertTrue(pages.conflict);accept();accept();
+        assertEquals(2,v.size());assertEquals(4,v.beats());assertEquals(4,v.unit());assertEquals(0,v.fifths());
+        a.finishEdit(true,Studio.PRACTICE);v.meter(3,8,1);
+        LibraryFiles.Pages append=files.new Pages(4096-v.size(),true);sheet(a,append,head(0,65,4,4,0));
+        android.widget.LinearLayout form=new android.widget.LinearLayout(a);append.addControls(form);
+        assertTrue(append.conflict);assertTrue(append.signature.getText().toString().contains("3/8"));
+        assertNull(form.findViewWithTag("scanMeter"));assertNull(form.findViewWithTag("scanKey"));
+        java.lang.reflect.Method save=LibraryFiles.class.getDeclaredMethod("savePages",String.class,LibraryFiles.Pages.class,boolean.class,boolean.class);
+        save.setAccessible(true);assertTrue((Boolean)save.invoke(files,a.id,append,true,true));
+        assertEquals(66,v.notes()[2][0]);assertEquals(3,v.beats());assertEquals(8,v.unit());assertEquals(1,v.fifths());
+    }
     @Test @Config(qualifiers="en") public void emptyPageCanBeSavedForManualEntry()throws Exception{
         Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
         LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);

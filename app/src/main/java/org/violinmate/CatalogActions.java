@@ -138,7 +138,7 @@ final class CatalogActions {
     private void action(LinearLayout p,String title,Runnable run,int style){p.addView(c.button(title,run,style),-1,-2);c.space(p,6);}
     void detailContent(LinearLayout p,Item m){
         String name=c.titleOf(m);p.addView(c.text(name,19,INK,true));c.space(p,4);
-        p.addView(c.text(c.groupOf(m)+(m.number>0?"   № "+m.number:"")+(m.page>0?tr("   第 "+m.page+" 页","   p. "+m.page):""),14,DIM,false));
+        p.addView(c.text(c.marker(m)+c.groupOf(m)+(m.number>0?"   № "+m.number:"")+(m.page>0?tr("   第 "+m.page+" 页","   p. "+m.page):""),14,DIM,false));
         c.space(p,12);p.addView(CatalogArt.preview(a,m.id,false),-1,c.dp(112));c.space(p,14);
         int grade=c.grades.get(m.id);info(p,tr("教材级别","Grade"),grade==0?tr("未分级","Ungraded"):tr(grade+" 级",String.valueOf(grade)));
         info(p,tr("来源","Source"),m.source());info(p,tr("状态","Status"),states()[m.state]);
@@ -175,8 +175,8 @@ final class CatalogActions {
         });
     }
     private void copy(Item m){
-        String name=c.titleOf(m)+tr("（副本）"," (copy)");
-        confirm(tr("复制曲谱","Duplicate score"),tr("复制正式谱、批注和原图，不包含未完成的草稿。","Copy saved score, ink and photos, excluding an unfinished draft."),tr("复制","Copy"),()->{
+        String name=c.titleOf(m);
+        confirm(tr("复制曲谱","Duplicate score"),tr("保留原曲名，复制正式谱、批注和原图，不包含未完成的草稿。","Keep the title and copy the saved score, ink and photos, excluding an unfinished draft."),tr("复制","Copy"),()->{
             current=dialog(tr("正在复制…","Copying…")).setNegativeButton(null,null).setCancelable(false).show();
             CloudSync.io.execute(()->{
                 try{String key=store.copy(m.id,name);a.runOnUiThread(()->{if(c.window.isShowing()){close();c.navigate(ALL);c.focus=key;c.refresh(false);c.toast(tr("已创建副本","Copy created"));}});}

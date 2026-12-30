@@ -31,6 +31,8 @@ public final class MusicXml {
         public int beats = 4, unit = 4, fifths;
         /** midi (0 = rest), duration (quarter = 12), bow, finger, joins next, position, region. */
         public int[][] notes;
+        // Parallel arrays keep the public seven-column note contract stable.
+        int[] boundaries,joins;
     }
 
     public static Song read(InputStream input) throws IOException {
@@ -204,6 +206,10 @@ public final class MusicXml {
     /** Write one violin part. Irregular measures stay implicit rather than splitting an edited note. */
     public static void write(OutputStream out, String title, int[][] notes, int beats, int unit, int fifths)
             throws IOException {
+        write(out,title,notes,beats,unit,fifths,null,null);
+    }
+    static void write(OutputStream out,String title,int[][] notes,int beats,int unit,int fifths,
+                      int[] bars,boolean[] links)throws IOException {
         if (out == null) throw new IOException(tr("未提供输出流", "No output stream was provided."));
         if (title == null) title = "";
         if (title.length() > 512) throw new IOException(tr("曲名超过 512 字符", "The title exceeds 512 characters."));
@@ -228,9 +234,21 @@ public final class MusicXml {
                 .append("</work-title></work>\n<part-list><score-part id=\"P1\"><part-name>Violin</part-name>")
                 .append("</score-part></part-list>\n<part id=\"P1\">\n");
         int bar = beats * 48 / unit, measure = 1;
+        if(bars==null){
+            int[] times=new int[notes.length];
+            for(int i=0;i<notes.length;i++)times[i]=notes[i][1];
+            bars=Rhythm.bars(times,new int[times.length],bar);
+            links=new boolean[notes.length];long offset=0;
+            for(int i=0;i+1<notes.length;i++){
+                if(i>0&&bars[i-1]!=bars[i])offset=0;
+                links[i]=notes[i][0]!=0&&notes[i+1][0]!=0&&bars[i]==bars[i+1]
+                        &&Rhythm.connect(beats,unit,offset,times[i],times[i+1],0);
+                offset+=times[i];
+            }
+        }
         for (int begin = 0; begin < notes.length;) {
             int end = begin, used = 0;
-            while (end < notes.length && (end == begin || used + notes[end][1] <= bar)) used += notes[end++][1];
+            while (end < notes.length && bars[end]==bars[begin]) used += notes[end++][1];
             xml.append("<measure number=\"").append(measure++).append(used == bar ? "\">\n" : "\" implicit=\"yes\">\n");
             if (begin == 0) {
                 xml.append("<attributes><divisions>12</divisions><key><fifths>").append(fifths)
@@ -260,6 +278,15 @@ public final class MusicXml {
                         .append(TYPE[Arrays.binarySearch(LENGTH,ticks)]).append("</type>");
                 if (dotted(ticks)) xml.append("<dot/>");
                 if (triplet(ticks)) xml.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>");
+                boolean left=i>begin&&links[i-1],right=i+1<end&&links[i];
+                if(left||right){
+                    beam(xml,1,left,right);
+                    if(ticks<=3){
+                        boolean left2=left&&notes[i-1][1]<=3,right2=right&&notes[i+1][1]<=3;
+                        if(left2||right2)beam(xml,2,left2,right2);
+                        else xml.append("<beam number=\"2\">").append(left?"backward hook":"forward hook").append("</beam>");
+                    }
+                }
                 boolean tech = n[2] != 0 || n[3] >= 0 || n[5] != 0 || n[6] != 0;
                 if (tech || before != after || startTriplet || i == groupEnd) {
                     xml.append("<notations>");
@@ -285,10 +312,16 @@ public final class MusicXml {
         out.flush();
     }
 
+    private static void beam(StringBuilder xml,int level,boolean left,boolean right){
+        xml.append("<beam number=\"").append(level).append("\">")
+            .append(left?(right?"continue":"end"):"begin").append("</beam>");
+    }
+
     private static final class Importer {
         final Song song = new Song();
         final ArrayList<int[]> rows = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>(), slurs = new HashSet<>();
+        final int[] boundaries=new int[MAX_NOTES],joins=new int[MAX_NOTES];
         int divisions = 1;
         String voice = "", staff = "";
         boolean backedUp;
@@ -301,6 +334,7 @@ public final class MusicXml {
             if (part == EMPTY) throw new IOException(tr("乐谱缺少 part 声部", "The score has no part element."));
             for (Node n : root.children) if (n.name.equals("part") && n != part) warnings.add(tr("多乐器仅取第一分谱", "Only the first instrument part was imported"));
             for (Node measure : part.children) if (measure.name.equals("measure")) {
+                int measureStart=rows.size();
                 backedUp = false;
                 for (Node item : measure.children) {
                     switch (item.name) {
@@ -312,10 +346,20 @@ public final class MusicXml {
                         default: break;
                     }
                 }
+                if(measureStart>0&&measureStart<rows.size())boundaries[measureStart]=1;
+                // Preserve intentionally merged / overfull measures; a later
+                // explicit rebuild in the editor can restore metric divisions.
+                int length=song.beats*48/song.unit,used=0;
+                for(int j=measureStart;j<rows.size();j++){
+                    if(used>=length){boundaries[j]=-1;used%=length;}
+                    used+=rows.get(j)[1];
+                }
             }
             if (rows.isEmpty()) throw new IOException(tr("第一分谱没有可导入的单音或休止符", "No supported notes or rests were found in the first part."));
             if (!slurs.isEmpty()) warnings.add(tr("连弓未闭合", "Unclosed slur"));
             rows.get(rows.size()-1)[4] = 0;
+            song.boundaries=Arrays.copyOf(boundaries,rows.size());
+            song.joins=Arrays.copyOf(joins,rows.size());
             song.notes = rows.toArray(new int[rows.size()][]);
             song.warning = String.join(tr("；", "; "), warnings);
             return song;
@@ -378,6 +422,12 @@ public final class MusicXml {
             if (n.has("tie")) warnings.add(tr("延音线未合并", "Tied notes were left separate"));
             if (!slurs.isEmpty()) row[4] = 1;
             if (rows.size() >= MAX_NOTES) throw new IOException(tr("单曲最多 ", "Each score is limited to ") + MAX_NOTES + tr(" 个音符", " notes."));
+            for(Node b:n.children)if(b.name.equals("beam")&&(b.number==null||b.number.equals("1"))){
+                int i=rows.size();
+                if(b.value.equals("begin")||b.value.equals("continue"))joins[i]=1;
+                else if(b.value.equals("end"))joins[i]=-1;
+                if(i>0&&b.value.equals("begin"))joins[i-1]=-1;
+            }
             rows.add(row);
         }
 
