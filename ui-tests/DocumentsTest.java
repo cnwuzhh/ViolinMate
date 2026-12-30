@@ -86,8 +86,9 @@ public class DocumentsTest {
         Intent intent=new Intent();intent.setClipData(clip);files.result(102,intent);
         View preview=control("scanPreview");preview.layout(0,0,400,240);
         Bitmap screen=Bitmap.createBitmap(400,240,Bitmap.Config.ARGB_8888);preview.draw(new Canvas(screen));
-        int selected=screen.getPixel(10,70);
-        choose("scanFrom",1);preview.draw(new Canvas(screen));assertNotEquals(selected,screen.getPixel(10,70));screen.recycle();
+        // Sample inside the staff image, not in the line-number gutter.
+        int selected=screen.getPixel(80,70);
+        choose("scanFrom",1);preview.draw(new Canvas(screen));assertNotEquals(selected,screen.getPixel(80,70));screen.recycle();
         turn("scanNext");choose("scanTo",0);turn("scanPrev");
         assertEquals(1,((Spinner)control("scanFrom")).getSelectedItemPosition());
         assertTrue(((TextView)control("scanSummary")).getText().toString().contains("16"));
@@ -225,5 +226,55 @@ public class DocumentsTest {
         files.result(102,new Intent().setData(Uri.fromFile(image)));
         String text=((TextView)control("scanSummary")).getText().toString();assertTrue(text,text.contains("manually"));
         accept();assertEquals(1,files.count());assertEquals(0,files.noteCount(0));assertEquals(-1,files.firstNote(0));assertEquals(-1,v.photoAt(0));
+    }
+    private static Intent photos(int count){
+        Uri page=sample("Etude.png");ClipData clip=ClipData.newRawUri("pages",page);
+        for(int i=1;i<count;i++)clip.addItem(new ClipData.Item(page));
+        Intent intent=new Intent();intent.setClipData(clip);return intent;
+    }
+    @Test @Config(qualifiers="zh-w390dp-h844dp-port-mdpi") public void crossPageRangeSavesOnlyIncludedPhotosAndCompactsAnchors()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        files.result(102,photos(5));choose("scanStartPage",1);choose("scanStartLine",1);
+        assertEquals(1,index("scanFrom"));assertFalse(control("scanPrev").isEnabled());
+        choose("scanEndPage",3);choose("scanEndLine",0);assertFalse(control("scanNext").isEnabled());
+        assertTrue(label("scanSummary").contains("第 2 页第 2 行 → 第 4 页第 1 行"));
+        assertTrue(label("scanSummary").contains("32"));turn("scanPrev");
+        assertEquals(0,index("scanFrom"));assertEquals(1,index("scanTo"));
+        choose("scanFrom",1);assertTrue(label("scanSummary").contains("24"));
+        turn("scanPrev");assertEquals(1,index("scanFrom"));choose("scanFrom",0);assertEquals(0,index("scanStartLine"));
+        choose("scanStartLine",1);accept();assertEquals(3,files.count());assertEquals(24,v.size());
+        assertSource(v,files,0,0,8,8);assertSource(v,files,1,8,8,8);assertSource(v,files,2,16,0,8);
+        assertFalse(files.source(3).exists());String id=a.id;a.finishEdit(true,Studio.PRACTICE);a.open(id);
+        assertEquals(3,files.count());assertEquals(16,files.firstNote(2));assertEquals(8,v.sourceAt(0));
+    }
+    @Test public void selectedPagesAppendAtExistingOffsetAndImagesOnlyRespectRange()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        files.result(102,photos(1));accept();a.finishEdit(true,Studio.PRACTICE);
+        files.result(107,photos(4));choose("scanEndPage",1);choose("scanStartPage",2);
+        assertEquals(2,index("scanEndPage"));choose("scanStartLine",1);choose("scanEndLine",0);
+        assertEquals(0,index("scanStartLine"));assertEquals(0,index("scanEndLine"));
+        choose("scanEndPage",3);assertEquals(1,index("scanEndLine"));choose("scanStartLine",1);choose("scanEndLine",0);
+        accept();assertEquals(3,files.count());assertEquals(32,v.size());assertSource(v,files,0,0,0,16);
+        assertSource(v,files,1,16,8,8);assertSource(v,files,2,24,0,8);a.finishEdit(true,Studio.PRACTICE);
+        files.result(107,photos(3));choose("scanStartPage",1);choose("scanEndPage",1);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(4,files.count());assertEquals(32,v.size());assertEquals(-1,files.firstNote(3));assertEquals(0,files.noteCount(3));
+    }
+    @Test public void excludedPagesDoNotAffectHeaderLimitsOrConflictAndRowsTrackPageSize()throws Exception{
+        Main a=Robolectric.buildActivity(Main.class).setup().get();ScoreView v=score(a);
+        LibraryFiles files=new LibraryFiles(a,a.getSharedPreferences("library",0),v,Runnable::run);
+        LibraryFiles.Pages pages=files.new Pages(2,false);
+        Scan.Head old=head(0,63,4,4,0),piece=head(1,65,2,4,1);old.title="Old";piece.title="New";piece.number=8;
+        sheet(a,pages,old);sheet(a,pages,head(0,65,0,0,99),piece,head(2,69,0,0,99));sheet(a,pages);sheet(a,pages,head(0,70,3,8,-1));
+        showImport(files,pages);assertFalse(pages.save.isEnabled());assertTrue(pages.conflict);
+        choose("scanStartPage",1);assertEquals(3,((Spinner)control("scanStartLine")).getCount());choose("scanStartLine",1);
+        choose("scanEndPage",2);assertFalse(control("scanEndLine").isEnabled());assertTrue(pages.save.isEnabled());assertFalse(pages.conflict);
+        assertEquals("New",label("scanTitle"));assertEquals(2,pages.beats());assertEquals(1,pages.fifths());
+        choose("scanEndPage",1);assertTrue(control("scanEndLine").isEnabled());assertEquals(2,index("scanEndLine"));
+        assertEquals(2,pages.count());accept();assertEquals(1,files.count());assertEquals(2,v.size());assertEquals(66,v.target());
+        assertEquals(1,v.sourceAt(0));assertEquals(0,v.photoAt(0));assertEquals(8,new CatalogStore.Item(a.getSharedPreferences("library",0),a.id).number);
+        for(File tmp:pages.files)assertFalse(tmp.exists());
     }
 }

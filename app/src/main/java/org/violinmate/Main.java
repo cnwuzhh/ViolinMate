@@ -412,18 +412,34 @@ public class Main extends Activity {
             public void onProgressChanged(SeekBar s,int p,boolean u){value.setText((30+p)+" BPM");}
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}
         });
+        Spinner spacing=spinner(form,tr("排谱密度","Score spacing"),new String[]{tr("自动","Auto"),tr("宽松","Roomy"),tr("紧凑","Compact"),tr("密集","Dense")},score.spacingMode());
+        spacing.setTag("scoreSpacing");spacing.setContentDescription(tr("排谱密度","Score spacing"));
+        TextView preview=text("",14);preview.setTag("spacingPreview");preview.setTextColor(TEAL);form.addView(preview);
+        spacing.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> parent){}
+            public void onItemSelected(AdapterView<?> parent,View view,int pos,long row){
+                int bars=score.previewBars(pos);
+                preview.setText(bars>0?tr("当前宽度下首行约 "+bars+" 小节，后续按谱面调整。",
+                        "First line: about "+bars+" bars. Later lines adapt to the music."):
+                        tr("按谱面宽度自动换行，优先保留整小节。","Fits complete bars where possible."));
+            }
+        });
         Spinner pre=spinner(form,tr("预备拍","Count-in"),new String[]{tr("关闭","Off"),tr("1 小节","1 bar"),tr("2 小节","2 bars")},preBars);
         Spinner sub=spinner(form,tr("节拍细分","Subdivision"),new String[]{tr("不细分","None"),tr("每拍 2 次","2 per beat"),tr("每拍 3 次","3 per beat"),tr("每拍 4 次","4 per beat")},division-1);
         Spinner step=spinner(form,tr("循环提速","Loop speedup"),new String[]{tr("关闭","Off"),tr("每轮 +2 BPM","+2 BPM per loop"),tr("每轮 +5 BPM","+5 BPM per loop"),tr("每轮 +10 BPM","+10 BPM per loop")},speedStep==0?0:speedStep==2?1:speedStep==5?2:3);
         Spinner hz=spinner(form,tr("标准 A","A4 reference"),new String[]{"440 Hz","441 Hz","442 Hz","443 Hz"},reference-440);
         CheckBox clicks=new CheckBox(this);clicks.setText(tr("播放时伴拍","Click during playback"));clicks.setChecked(click);form.addView(clicks);
         new AlertDialog.Builder(this).setTitle(tr("练习设置","Practice settings")).setView(scroll(form)).setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("应用","Apply"),(d,i)->{
-            bpm=30+speed.getProgress();reference=440+hz.getSelectedItemPosition();preBars=pre.getSelectedItemPosition();division=1+sub.getSelectedItemPosition();
-            speedStep=new int[]{0,2,5,10}[step.getSelectedItemPosition()];
-            click=clicks.isChecked();
-            SharedPreferences.Editor settings=library.edit();
-            if(customTempo)CatalogStore.setTempo(this,id,bpm);else settings.putInt("tempo",bpm);
-            settings.putBoolean("click",click).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();refresh();hint(tr("已保存练习设置","Practice settings saved"));
+            score.spacingMode(spacing.getSelectedItemPosition());
+            int tempo=30+speed.getProgress(),ref=440+hz.getSelectedItemPosition(),count=pre.getSelectedItemPosition(),parts=1+sub.getSelectedItemPosition();
+            int increase=new int[]{0,2,5,10}[step.getSelectedItemPosition()];
+            if(tempo!=bpm||ref!=reference||count!=preBars||parts!=division||increase!=speedStep||click!=clicks.isChecked()){
+                bpm=tempo;reference=ref;preBars=count;division=parts;speedStep=increase;click=clicks.isChecked();
+                SharedPreferences.Editor settings=library.edit();
+                if(customTempo)CatalogStore.setTempo(this,id,bpm);else settings.putInt("tempo",bpm);
+                settings.putBoolean("click",click).putInt("hz",reference).putInt("pre",preBars).putInt("division",division).putInt("step",speedStep).apply();
+            }
+            refresh();hint(tr("已保存练习设置","Practice settings saved"));
         }).show();
     }
     void hint(String message){

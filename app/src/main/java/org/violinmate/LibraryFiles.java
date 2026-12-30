@@ -328,11 +328,13 @@ final class LibraryFiles {
         final RectF box=new RectF();
         Preview(Sheet sheet){super(a);this.sheet=sheet;setBackgroundColor(0xfff1f6f4);}
         @Override protected void onDraw(Canvas canvas){
-            float scale=Math.min((float)getWidth()/sheet.width,(float)getHeight()/sheet.height);
-            float w=sheet.width*scale,h=sheet.height*scale;
-            canvas.translate((getWidth()-w)/2,(getHeight()-h)/2);
-            box.set(0,0,w,h);paint.setColor(0xffffffff);canvas.drawBitmap(sheet.thumb,null,box,paint);
             float dp=getResources().getDisplayMetrics().density;
+            float margin=sheet.lines>1?22*dp:0;
+            float scale=Math.min(Math.max(1,getWidth()-margin)/sheet.width,(float)getHeight()/sheet.height);
+            float w=sheet.width*scale,h=sheet.height*scale;
+            canvas.translate(Math.max(margin,(getWidth()-w)/2),(getHeight()-h)/2);
+            box.set(0,0,w,h);paint.setColor(0xffffffff);canvas.drawBitmap(sheet.thumb,null,box,paint);
+            float lastLabel=-10*dp;
             for(int i=0;i<sheet.lines;i++){
                 float top=h,bottom=0;
                 for(int j=sheet.starts[i];j<sheet.starts[i+1];j++){
@@ -343,6 +345,12 @@ final class LibraryFiles {
                 top=Math.max(0,top);bottom=Math.min(h,bottom);
                 boolean on=i>=sheet.from&&i<=sheet.to;
                 box.set(0,top,w,bottom);paint.setStyle(Paint.Style.FILL);paint.setColor(on?0x3036bb87:0x99ffffff);canvas.drawRect(box,paint);
+                float middle=(top+bottom)/2;
+                if(margin>0&&middle-lastLabel>=10*dp){
+                    paint.setTextSize(10*dp);paint.setTextAlign(Paint.Align.RIGHT);
+                    paint.setColor(on?0xff00695f:0xff667872);
+                    canvas.drawText(String.valueOf(i+1),-4*dp,middle+3*dp,paint);lastLabel=middle;
+                }
                 if(on){
                     paint.setColor(0xff00695f);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.5f*dp);canvas.drawRect(box,paint);
                     paint.setStyle(Paint.Style.FILL);canvas.drawRect(0,top,4*dp,bottom,paint);
@@ -359,6 +367,10 @@ final class LibraryFiles {
         LinearLayout pane;
         TextView summary,signature;
         Spinner meter,key;
+        // Page indices refer to the picker order until savePages compacts the
+        // included photos. Each sheet keeps its own absolute line/head indices.
+        int firstPage,lastPage;
+        LinearLayout endpoints;
         Button save;
         boolean conflict,customTitle,settingTitle;
         int number;
@@ -375,7 +387,8 @@ final class LibraryFiles {
         }
         Pages(int capacity,boolean append){this.capacity=capacity;this.append=append;}
         void discard(){for(File tmp:files)if(tmp.isFile())tmp.delete();}
-        int count(){int total=0;for(Sheet s:items)total+=s.count();return total;}
+        List<Sheet> selectedPages(){return items.subList(firstPage,lastPage+1);}
+        int count(){int total=0;for(Sheet s:selectedPages())total+=s.count();return total;}
         int beats(){return append?score.beats():Integer.parseInt(meter.getSelectedItem().toString().split("/")[0]);}
         int unit(){return append?score.unit():Integer.parseInt(meter.getSelectedItem().toString().split("/")[1]);}
         int fifths(){return append?score.fifths():key.getSelectedItemPosition()-7;}
@@ -397,14 +410,84 @@ final class LibraryFiles {
                     .setPositiveButton(tr("仍然合并","Combine anyway"),(d,w)->finish.run()).show();
             });
         }
-        private Spinner option(LinearLayout row,String label,String tag,String[] labels,int selected){
-            LinearLayout box=new LinearLayout(a);box.setOrientation(LinearLayout.VERTICAL);
-            box.addView(a.text(label,13));Spinner s=new Spinner(a);
+        private Spinner inlineOption(LinearLayout row,String label,String tag,String[] labels,int selected){
+            Spinner s=new Spinner(a);
             s.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_spinner_dropdown_item,labels));
             s.setTag(tag);s.setContentDescription(label);s.setSelection(selected);
-            box.addView(s,-1,a.dp(44));row.addView(box,new LinearLayout.LayoutParams(0,-2,1));return s;
+            if(row.getOrientation()==LinearLayout.VERTICAL)row.addView(s,-1,a.dp(44));
+            else row.addView(s,new LinearLayout.LayoutParams(0,a.dp(48),1));
+            return s;
+        }
+        private Spinner option(LinearLayout row,String label,String tag,String[] labels,int selected){
+            LinearLayout box=new LinearLayout(a);box.setOrientation(LinearLayout.VERTICAL);
+            box.addView(a.text(label,13));row.addView(box,new LinearLayout.LayoutParams(0,-2,1));
+            return inlineOption(box,label,tag,labels,selected);
+        }
+        private String[] lines(Sheet sheet){
+            if(sheet.lines==0)return new String[]{tr("仅原图","Image only")};
+            String[] labels=new String[sheet.lines];
+            for(int i=0;i<labels.length;i++)labels[i]=tr("第 "+(i+1)+" 行","Line "+(i+1));
+            return labels;
+        }
+        private void rebuildEndpoints(){
+            if(endpoints==null)return;
+            endpoints.removeAllViews();
+            String[] labels=new String[items.size()];
+            for(int i=0;i<labels.length;i++)labels[i]=tr("第 "+(i+1)+" 页","Page "+(i+1));
+            endpoint(true,labels);endpoint(false,labels);
+        }
+        private void endpoint(boolean start,String[] labels){
+            int index=start?firstPage:lastPage;Sheet page=items.get(index);
+            LinearLayout row=new LinearLayout(a);endpoints.addView(row,-1,-2);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView edge=a.text(start?tr("起始","From"):tr("结束","To"),15);edge.setTextColor(0xff00695f);
+            row.addView(edge,a.dp(60),-2);
+            Spinner pages=inlineOption(row,start?tr("起始页","Start page"):tr("结束页","End page"),
+                    start?"scanStartPage":"scanEndPage",labels,index);
+            Spinner line=inlineOption(row,start?tr("起始行","Start line"):tr("结束行","End line"),
+                    start?"scanStartLine":"scanEndLine",lines(page),Math.max(0,start?page.from:page.to));
+            line.setEnabled(page.lines>0);
+            AdapterView.OnItemSelectedListener listener=new AdapterView.OnItemSelectedListener(){
+                public void onNothingSelected(AdapterView<?> parent){}
+                public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
+                    if(row.getParent()!=endpoints||pos<0||pos!=parent.getSelectedItemPosition())return;
+                    if(parent==pages){
+                        if(pos==index)return;
+                        // When a boundary moves, the former edge becomes a full
+                        // continuation. Do not carry an old partial edge inward.
+                        if(start){
+                            page.from=0;firstPage=pos;
+                            if(firstPage>lastPage){items.get(lastPage).to=items.get(lastPage).lines-1;lastPage=firstPage;}
+                        }else{
+                            page.to=page.lines-1;lastPage=pos;
+                            if(lastPage<firstPage){items.get(firstPage).from=0;firstPage=lastPage;}
+                        }
+                    }else{
+                        if(page.lines==0||pos==(start?page.from:page.to))return;
+                        if(start){page.from=pos;page.to=Math.max(page.to,pos);}
+                        else {page.to=pos;page.from=Math.min(page.from,pos);}
+                    }
+                    rebuildEndpoints();updateSignature(false);showPage(start?firstPage:lastPage);
+                }
+            };
+            pages.setOnItemSelectedListener(listener);line.setOnItemSelectedListener(listener);
+        }
+        private String location(int index,boolean start){
+            Sheet sheet=items.get(index);int line=1+(start?sheet.from:sheet.to);
+            String page=tr("第 "+(index+1)+" 页","Page "+(index+1));
+            return page+(sheet.lines==0?tr("（仅原图）"," (image only)"):tr("第 "+line+" 行",", line "+line));
         }
         void addControls(LinearLayout form){
+            firstPage=0;lastPage=items.size()-1;
+            if(items.size()>1){
+                // Suggestions about preliminary exercises only apply to the
+                // first page. Never silently omit the top of a continuation.
+                for(int i=1;i<items.size();i++)items.get(i).from=0;
+                TextView caption=a.text(tr("导入范围 · 按照片顺序编号","Range · Pages in picker order"),14);
+                caption.setTextColor(0xff00695f);form.addView(caption);
+                endpoints=new LinearLayout(a);endpoints.setOrientation(LinearLayout.VERTICAL);form.addView(endpoints);
+                rebuildEndpoints();
+            }
             if(items.size()==1&&items.get(0).sections.size()>1)items.get(0).select(0);
             for(Sheet s:items)for(Signature h:s.headers)if(h.beats>0){
                 String time=h.beats+"/"+h.unit;if(!meters.contains(time))meters.add(time);
@@ -423,7 +506,7 @@ final class LibraryFiles {
         }
         void updateSignature(boolean reset){
             Signature sig=new Signature();
-            for(Sheet page:items){
+            for(Sheet page:selectedPages()){
                 Signature part=page.signature();
                 if(sig.number>0&&part.number>0&&sig.number!=part.number)sig.conflict=true;
                 sig.include(part);
@@ -455,11 +538,13 @@ final class LibraryFiles {
                 LinearLayout nav=new LinearLayout(a);nav.setGravity(Gravity.CENTER_VERTICAL);
                 Button prev=new Button(a),next=new Button(a);
                 prev.setText(tr("上一页","Prev"));next.setText(tr("下一页","Next"));
-                prev.setEnabled(index>0);next.setEnabled(index+1<items.size());
+                prev.setEnabled(index>firstPage);next.setEnabled(index<lastPage);
                 prev.setTag("scanPrev");next.setTag("scanNext");
                 prev.setOnClickListener(v->showPage(index-1));next.setOnClickListener(v->showPage(index+1));
-                TextView page=a.text((index+1)+" / "+items.size(),15);page.setGravity(Gravity.CENTER);
+                TextView page=a.text(tr("第 "+(index+1)+" / "+items.size()+" 页","Page "+(index+1)+" / "+items.size()),15);
+                page.setTag("scanCurrentPage");page.setGravity(Gravity.CENTER);
                 nav.addView(prev);nav.addView(page,new LinearLayout.LayoutParams(0,-2,1));nav.addView(next);pane.addView(nav);
+                if(firstPage==lastPage)nav.setVisibility(View.GONE);
             }
             Preview preview=new Preview(sheet);preview.setTag("scanPreview");
             pane.addView(preview,-1,a.dp(Math.min(238,Math.max(115,a.getResources().getConfiguration().screenHeightDp/4))));
@@ -467,9 +552,12 @@ final class LibraryFiles {
             Runnable update=()->{
                 int total=count();boolean fits=total<=capacity;
                 if(save!=null)save.setEnabled(fits);
-                int empty=0;for(Sheet item:items)if(item.lines==0)empty++;
+                int empty=0;for(Sheet item:selectedPages())if(item.lines==0)empty++;
                 String message=tr("共选 "+total+" 个候选音符或休止符。时值为估算，请校对节奏和变音。",
                         total+" candidate notes/rests selected. Durations are estimates. Check rhythm and accidentals.");
+                if(items.size()>1)message=location(firstPage,true)+" → "+location(lastPage,false)+"\n"
+                        +tr("保留 "+(lastPage-firstPage+1)+" 张原图 · 共选 "+total+" 个音符或休止符",
+                            "Keep "+(lastPage-firstPage+1)+" images · "+total+" notes/rests");
                 if(empty>0)message+=tr("\n"+empty+" 页未识别到音符，将保留原图，请手动录入。",
                         "\nPages without detected notes: "+empty+". Images kept; enter notes manually.");
                 if(!fits)message+=tr("\n最多还能导入 "+capacity+" 个，请缩小范围。", "\nSelect at most "+capacity+" items to fit this score.");
@@ -480,8 +568,7 @@ final class LibraryFiles {
                 selection.setText(label);selection.setTextColor(0xff00695f);preview.setContentDescription(label);preview.invalidate();
             };
             update.run();if(sheet.lines<=1)return;
-            String[] labels=new String[sheet.lines];
-            for(int j=0;j<labels.length;j++)labels[j]=tr("第 "+(j+1)+" 行", "Line "+(j+1));
+            String[] labels=lines(sheet);
             Spinner section;
             if(items.size()==1&&sheet.sections.size()>1){
                 String[] parts=new String[sheet.sections.size()+1];
@@ -495,8 +582,9 @@ final class LibraryFiles {
                 section=a.spinner(pane,tr("本页选曲","Piece"),parts,sheet.exactSection());section.setTag("scanSection");
             }else section=null;
             LinearLayout range=new LinearLayout(a);pane.addView(range,-1,-2);
-            Spinner from=option(range,tr("起始谱行","From"),"scanFrom",labels,sheet.from);
-            Spinner to=option(range,tr("结束谱行","To"),"scanTo",labels,sheet.to);
+            if(items.size()>1&&firstPage==lastPage)range.setVisibility(View.GONE);
+            Spinner from=option(range,items.size()>1?tr("本页从","Page from"):tr("起始谱行","From"),"scanFrom",labels,sheet.from);
+            Spinner to=option(range,items.size()>1?tr("本页至","Page to"):tr("结束谱行","To"),"scanTo",labels,sheet.to);
             AdapterView.OnItemSelectedListener listener=new AdapterView.OnItemSelectedListener(){
                 public void onNothingSelected(AdapterView<?> parent){}
                 public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
@@ -515,6 +603,7 @@ final class LibraryFiles {
                         }
                         if(section!=null)section.setSelection(sheet.exactSection());
                     }
+                    if(index==firstPage||index==lastPage)rebuildEndpoints();
                     updateSignature(parent==section);update.run();
                 }
             };
@@ -527,18 +616,20 @@ final class LibraryFiles {
         int beats=pages.beats(),unit=pages.unit(),fifths=pages.fifths();
         // One contiguous musical timeline, even if a bar crosses a page boundary.
         List<Scan.Head> selected=new ArrayList<>();
-        if(useNotes)for(Sheet sheet:pages.items)
+        List<Sheet> included=pages.selectedPages();
+        List<File> images=pages.files.subList(pages.firstPage,pages.lastPage+1);
+        if(useNotes)for(Sheet sheet:included)
             selected.addAll(sheet.heads.subList(sheet.starts[sheet.from],sheet.starts[sheet.to+1]));
         int[] pitches=selected.isEmpty()?new int[0]:Scan.applyKey(selected,fifths,beats,unit);
         int[][] notes=new int[selected.size()][];
         int k=0;
-        SharedPreferences.Editor metadata=db.edit().putInt("photos:"+key,first+pages.files.size());
-        for(int i=0;i<pages.files.size();i++){
-            if(!pages.files.get(i).renameTo(photo(key,first+i))){
-                for(int j=0;j<i;j++)photo(key,first+j).renameTo(pages.files.get(j));
+        SharedPreferences.Editor metadata=db.edit().putInt("photos:"+key,first+images.size());
+        for(int i=0;i<images.size();i++){
+            if(!images.get(i).renameTo(photo(key,first+i))){
+                for(int j=0;j<i;j++)photo(key,first+j).renameTo(images.get(j));
                 a.message(tr("保存失败", "Save failed"),tr("请检查可用存储空间后重试", "Check available storage and try again."));return false;
             }
-            Sheet sheet=pages.items.get(i);int length=useNotes?sheet.count():0;
+            Sheet sheet=included.get(i);int length=useNotes?sheet.count():0;
             metadata.putInt("pageStart:"+key+":"+(first+i),length>0?offset+k:-1);
             metadata.putInt("pageSize:"+key+":"+(first+i),length);
             for(int j=0;j<length;j++){

@@ -19,28 +19,43 @@ final class ScorePage {
     Note preview;
     private float margin,right,top;
     private float left(int r){return margin+(r==0?20:0);}
-    private float endX(int r){return left(r)+widths[r]*(starts[r+1]-starts[r]);}
+    private float endX(int r){return edgeAfter(starts[r+1]-1);}
+    private float edgeAfter(int i){return edges[i]+widths[i];}
     float row=1;
     private int[] starts={0,1}, lineOf={0};
-    private float[] widths={44};
+    private float[] widths={44},edges={74};
     private int count=1;
     ScorePage(){p.setTextAlign(Paint.Align.CENTER);}
     // Preserve absolute note indices, including ink anchors and playback callbacks.
     private int focusFirst=-1,focusLast=-1;
     void focus(int first,int last){focusFirst=first;focusLast=last;}
-    void layout(ScoreData score,float width) {
+    void layout(ScoreData score,float width){layout(score,width,0);}
+    // spacing=0 keeps the fixed print/thumbnail layout. Interactive scores
+    // budget a separate cell for each note, including its markings.
+    void layout(ScoreData score,float width,float spacing) {
         data=score;
         margin=54+Math.abs(data.fifths)*10;
         right=width-9;
         int size=data.notes.size();
         boolean zoom=focusFirst>=0 && focusFirst<size && focusLast>=focusFirst;
         int n=zoom?Math.min(size,focusLast+1):size;
-        starts=new int[size+1];lineOf=new int[size];widths=new float[size];count=0;
+        if(lineOf.length!=size){
+            starts=new int[size+1];lineOf=new int[size];widths=new float[size];edges=new float[size];
+        }
+        count=0;
+        if(spacing>0)for(int i=zoom?focusFirst:0;i<n;i++)widths[i]=spaceFor(i,spacing);
         for(int first=zoom?focusFirst:0;first<n;){
             float room=Math.max(1,right-left(count));
-            int last=breakBefore(first,n,room);
+            int last=spacing>0?fit(first,n,room):breakBefore(first,n,room);
             starts[count]=first;
-            widths[count]=Math.min(zoom?Float.MAX_VALUE:112,room/(last-first));
+            float used=0,edge=left(count);
+            if(spacing==0)java.util.Arrays.fill(widths,first,last,1);
+            for(int i=first;i<last;i++)used+=widths[i];
+            float stretch=(zoom?room:Math.min(room,112f*(last-first)))/used;
+            if(spacing>0&&!zoom&&first>0&&last==n)stretch=Math.min(stretch,1.5f);
+            for(int i=first;i<last;i++){
+                edges[i]=edge;widths[i]*=stretch;edge+=widths[i];
+            }
             java.util.Arrays.fill(lineOf,first,last,count);
             first=last;count++;
         }
@@ -62,6 +77,48 @@ final class ScorePage {
         }
         row=top+below;
     }
+    // Units are relative to a staff space of 10. Beamed runs need less
+    // clearance than flags, accidentals or paired fingering/position labels.
+    private float spaceFor(int i,float spacing){
+        Note n=data.notes.get(i);
+        boolean linked=n.beamNext||i>0&&data.notes.get(i-1).beamNext;
+        float width=spacing;
+        if(!linked)width=Math.max(width,n.base()>=24?39:n.base()>=12?32:30);
+        if(n.accidental!=0)width=Math.max(width,40);
+        if(n.dotted())width=Math.max(width,31);
+        if(n.position>0&&n.finger>=0||n.region>0)width=Math.max(width,40);
+        else if(n.position>0||n.triplet())width=Math.max(width,28);
+        if(i>0&&data.notes.get(i-1).dotted())width=Math.max(width,28);
+        return width+(barAt(i)?2:0);
+    }
+    private int fit(int first,int n,float room){
+        int lastBar=first,lastGroup=first,i=first;float used=0;
+        while(i<n&&used+widths[i]<=room+.01f){
+            used+=widths[i++];
+            if(i==n)return i;
+            if(barAt(i))lastBar=i;
+            if(!connected(i-1))lastGroup=i;
+        }
+        if(lastBar>first)return lastBar;
+        // For a single oversized measure allow limited tightening before
+        // splitting at a beam boundary. Never split merely to fill a row.
+        int limit=i;
+        while(i<n&&used+widths[i]<=room*1.09f){
+            used+=widths[i++];
+            if(i==n||barAt(i))return i;
+            if(!connected(i-1))lastGroup=i;
+        }
+        if(lastGroup>first)return lastGroup;
+        int stop=Math.max(first+1,limit);
+        if(stop-first>=3&&stop<n&&(stop+1==n||!connected(stop)))stop--;
+        return stop;
+    }
+    int firstRowBars(){
+        if(count==0)return 0;
+        int end=starts[1];
+        return data.notes.get(end-1).bar-data.notes.get(starts[0]).bar+(end==data.notes.size()||barAt(end)?1:0);
+    }
+    private boolean cellNarrow(int i){return widths[i]<34||i>0&&widths[i-1]<34;}
     private boolean barAt(int i){return i==0||data.notes.get(i-1).bar!=data.notes.get(i).bar;}
     private static int levels(Note n){return n.pitch==0?0:n.base()<=3?2:n.base()<=6?1:0;}
     private boolean connected(int i){
@@ -105,14 +162,16 @@ final class ScorePage {
     int rows() { return data==null?0:count; }
     int line(int i){return lineOf[ScoreData.bound(i,0,lineOf.length-1)];}
     float staff(int r) { return r*row+top; }
-    float x(int i) { int r=line(i);return left(r)+(i-starts[r]+.5f)*widths[r]; }
+    float x(int i) {return edges[i]+widths[i]*.5f;}
     int hit(float px,float py) {
         int r=ScoreData.bound((int)(py/row),0,rows()-1);
-        return ScoreData.bound(starts[r]+(int)((px-left(r))/widths[r]),starts[r],starts[r+1]-1);
+        int lo=starts[r],hi=starts[r+1]-1;
+        while(lo<hi){int mid=(lo+hi)>>>1;if(px<edges[mid+1])hi=mid;else lo=mid+1;}
+        return lo;
     }
     float headY(int i){return staff(line(i))+(8-data.notes.get(i).step)*5;}
     boolean onHead(int i,float px,float py,float radius){
-        return Math.abs(px-x(i))<=Math.min(widths[line(i)]*.47f,radius)
+        return Math.abs(px-x(i))<=Math.min(widths[i]*.47f,radius)
                 && Math.abs(py-headY(i))<=radius;
     }
     private void pen(int color,float width) {
@@ -155,14 +214,13 @@ final class ScorePage {
         for(int r=first;r<end;r++) {
             float base=r*row,y=staff(r);
             int start=starts[r],limit=starts[r+1];
-            float cell=widths[r];
             if(a>=0 && a<limit && b>=start) {
-                float l=x(Math.max(a,start))-cell/2, h=x(Math.min(b,limit-1))+cell/2;
+                float l=edges[Math.max(a,start)],h=edgeAfter(Math.min(b,limit-1));
                 pen(0xffecf7f3,0);c.drawRoundRect(l,base+2,h,base+row-2,8,8,p);
                 pen(TEAL,2);c.drawLine(l,base+row-4,h,base+row-4,p);
             }
             if(cursor>=start && cursor<limit) {
-                float l=x(cursor)-cell/2;
+                float l=edges[cursor],cell=widths[cursor];
                 pen(0xffd7f3eb,0);c.drawRoundRect(l,base+5,l+cell,base+row-6,8,8,p);
                 pen(TEAL,2);c.drawLine(l+5,base+row-7,l+cell-5,base+row-7,p);
             }
@@ -181,14 +239,14 @@ final class ScorePage {
             for(int i=start;i<limit;){
                 int last=beamEnd(i,limit);
                 if(barAt(i)) {
-                    float line=x(i)-cell/2;
+                    float line=edges[i];
                     if(i>start){pen(INK,1.25f);c.drawLine(line,y,line,y+40,p);}
-                    label(c,String.valueOf(data.notes.get(i).bar+1),i==start?19:line,y-(i==start?23:11),0xff607981,10);
+                    label(c,String.valueOf(data.notes.get(i).bar+1),i==start?19:line,y-(i==start||cellNarrow(i)?23:11),0xff607981,10);
                 }
                 if(last>i)group.place(i,last,cursor);
                 for(int j=i;j<=last;j++){
                     if(focusFirst<0 && (j==a || j==b))label(c,j==a?(a==b?"AB":"A"):"B",x(j)-15,base+15,GOLD,10);
-                    drawNote(c,shown(j,cursor),x(j),y,base,j==cursor,cell,last>i);
+                    drawNote(c,shown(j,cursor),x(j),y,base,j==cursor,widths[j],last>i);
                 }
                 if(last>i)group.draw(c,i,last,y,cursor);
                 i=last+1;

@@ -1,4 +1,4 @@
-# 琴伴 ViolinMate · Android 0.6.3
+# 琴伴 ViolinMate · Android 0.6.5
 
 面向使用纸质教材的小提琴学生。Android 8.0+，本机运行；无需账号或自建后端，练琴和识谱可离线使用。当前是单声部练习工具，不是专业排谱或考级评分软件。
 
@@ -32,6 +32,18 @@
 
 **English**: More → Language switches between System, Chinese and English. More or Library → Nextcloud sync connects to your HTTPS or HTTP site with a user ID and app password. HTTP transfers credentials and data unencrypted; use only on a trusted network. Your library stays local. Automatic snapshots use `/ViolinMate/` on your server; to transfer scores, choose **Restore from Nextcloud** and confirm the merge. Archives are readable by the server. This is not real-time collaboration.
 
+## 调整每行的小节数
+
+进入「更多 → 练习设置 → 排谱密度」，选择后查看当前曲谱首行的预计小节数，点「应用」。默认为**自动**，按谱面的实际可用宽度、屏幕像素密度、音符和标记分行。**宽松**保留较宽的点选和批注空间；**紧凑**和**密集**适合平板连续读谱。优先保持完整小节，过长时优先在符梁组之间换行。带临时升降、附点或复杂标注的行可能少放几小节。
+
+偏好只保存在当前设备上，不改变音乐小节、练习选段、音高、时值或 PDF。English: More → Practice settings → Score spacing → Auto, Roomy, Compact or Dense.
+
+## 多张照片指定导入范围
+
+「导入照片（可多选）」和「追加教材页 → 从相册选择」均可按本次照片顺序指定起始页、起始行、结束页和结束行，首尾行均包含。页码从 1 开始，按系统选择器返回的照片顺序编号，不是纸面印刷页码；行号按每页检测到的五线谱行编号。
+
+例如从第 2 页第 6 行至第 4 页第 3 行：取第 2 页第 6 行到页末、第 3 页全部、第 4 页前 3 行。翻页后可用「本页从 / 本页至」微调。只保存范围内的原图，首尾页仍保留完整照片供校对。「只加原图」也按选定的页范围保存。未检测到谱行的页可作为原图保留。
+
 ## 从一页照片中选择曲目
 
 单张照片里有多首曲子时，导入窗口会根据重新出现的拍号等谱头信息建议分段。点「本页选曲」选择一首，检查绿色选区、曲名、拍号和调号，必要时手动改起止谱行或调拍号。每次保存一首；要保存同页另一首，再导入原图选择另一段。不需要先裁图。已有旧谱不会被重新识别。
@@ -47,7 +59,7 @@
 3. 整曲拍号识别错且需重新分小节时，可勾选「按拍号重排全曲小节线」，会清除原图和手动小节线。默认优先保留原图分界，缺线时按时值推算。屏幕换行不是新小节。旧曲谱缺少原图分组时自动按节拍连梁，要重新识别原图请另建导入。
 4. 练习页和曲库都使用沉浸式全屏。允许重名曲谱；仅在重名时显示短标识帮助区分，标识不写入曲名。收藏、编辑、备份与恢复按内部 ID 区分，复制同名曲谱也不会覆盖原件。
 
-## v0.6.3 快速试用
+## v0.6.5 快速试用
 
 [真机验收清单](TESTING.md) · [测试照片](samples/Etude.png) · [换弦小练习 MusicXML](samples/Study.musicxml) · [采样来源与许可](SAMPLES.md)
 

@@ -1,6 +1,6 @@
 # 琴伴 ViolinMate · 开发 Agent 指南
 
-适用于整个仓库。以下按 **v0.6.3** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
+适用于整个仓库。以下按 **v0.6.5** 的实现编写。版本与依赖以 [app/build.gradle](app/build.gradle) 为准，入口、权限与组件以 [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 为准。行为变化时请同步修订本文件、[用户说明](README.md) 和 [真机验收清单](TESTING.md)。
 
 ## 先理解用户在做什么
 
@@ -44,7 +44,7 @@
 | 编谱 `EDIT` | 连续选音、上下拖动、弓法指法、时值、增删、手写 | 拖动按当前调号逐谱位改变，± 按钮微调半音。松手只产生一步修改。单指写、双指翻谱，写字时不改音高。离开有修改的会话时允许保存、放弃或继续。 |
 | 校对 `PROOF` | 看原图与当前小节、修音、换页、逐节确认 | 使用真实入库照片。缺原图时引导导入或追加；缺锚点时允许人工浏览。不要假定每次识谱都能准确定位。 |
 
-- `Studio` 依据可用窗口宽高布局：宽度 ≥700 dp 用侧栏，否则属性面板在底部；高度 ≤520 dp 走短屏布局，宽度 <390 dp 有紧凑文案。属性栏可折叠。**与谱面缩放不是同一判断**：`ScoreView.onMeasure()` 在 `smallestScreenWidthDp ≥ 600` 时限制五线谱第一线到第五线最高 **50 dp**。大屏多排音符，不无限放大；保留手机横屏比例。
+- `Studio` 依据可用窗口宽高布局：宽度 ≥700 dp 用侧栏，否则属性面板在底部；高度 ≤520 dp 走短屏布局，宽度 <390 dp 有紧凑文案。属性栏可折叠。**与谱面缩放不是同一判断**：`ScoreView.onMeasure()` 在 `smallestScreenWidthDp ≥ 600` 时限制五线谱第一线到第五线最高 **50 dp**。大屏多排音符，不无限放大；保留手机横屏比例。`display.scoreSpacing` 是本机的自动/宽松/紧凑/密集档位。`ScoreView.layoutScore` 使用实际可用宽度和 density，`ScorePage` 按每音占位分行，绘制、光标、触控和批注共享坐标。PDF 和缩略图使用独立固定排版，不写曲谱或云备份。
 - 播放、跟练时「停止」保持可见；返回先处理进行中的交互。旋转恢复曲目、光标、选段和工作区，不自动恢复播放或开麦。`onPause()` 停音、关调音器、安排待同步任务，不能把旋转当成放弃编辑。`onDestroy()` 注销监听并释放原图资源。
 - 新增文案使用 `Lang.tr("中文", "English")`，包括弹窗、错误、无障碍提示和窄屏按钮。应用名另见 [默认资源](app/src/main/res/values/strings.xml) 和 [中文资源](app/src/main/res/values-zh/strings.xml)。系统中文走中文，其余默认英文；手动选择后重建 Activity。区分 `displayTitle()` 与 `rawTitle()`，不要把翻译写回用户曲名、文件名或协议字段。
 
@@ -55,7 +55,7 @@
 1. `Main.open(id)` → `ScoreView.load()` → `ScoreData.decode()/prepare()` → `ScorePage.layout()/draw()`。**音符、小节、照片页索引从 0 开始，选段两端均包含**；向用户显示时再加 1。音符索引包含休止，不等于小节号、屏幕行号或原图符头号。
 2. `notes()` 给播放端 `[pitch, ticks]`；`fullNotes()` 的每行是 `[pitch, ticks, bow, finger, slur, position, region]`。`pitch` 为 MIDI，0 为休止；四分音符 12 ticks，全音符 48 ticks；下弓 1、上弓 -1、未设 0；指法 -1 未设，0 为空弦。`slur` 表示连接下一音。**这七列不是完整存档**，本地还保留休止还原音、照片页/符头锚点和笔迹。
 3. `beginSession()` 使用正式谱为基线，只恢复基线相符的草稿。修改经 `commit()/changed()` 更新派生状态、历史和持久化。`endSession(true)` 提交；`false` 恢复原谱。撤销最多 40 步，跨重建保留的历史有体积预算。不要绕过会话直接写正式谱。
-4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。用 `ProofView.decode()` 解码将入库的 JPEG，`StaffReader` 估计连梁、附点及部分休止；三连音等复杂节奏、弓指法仍需人工校对。`SignatureReader` 在纠偏坐标读取数字拍号、调号和临时记号，`PrintedHeading` 仅建议印刷序号和有限速度词。`Scan.Head.pitch` 是自然音，`fifths` 及 `accidental` 的 99 表示未知或未标注；选区经 `Scan.applyKey` 转为实际 MIDI 后再入库，不能重复套调号。单张图可按谱头分曲，续页保留现有调拍号。`Scan.suggestedLine()` 按谱距变化建议起始行，用户可逐页重选。`ScoreView.importPhotoNotes()` 接收 `[pitch,ticks,photo,source,boundary,join]`（末两项可缺省），其中 `source` 是整页识别序号而非选区内偏移。`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
+4. 照片经 `LibraryFiles → Photo → Scan` 转为候选音；一次最多 12 页，单曲最多 4096 个位置。用 `ProofView.decode()` 解码将入库的 JPEG，`StaffReader` 估计连梁、附点及部分休止；三连音等复杂节奏、弓指法仍需人工校对。`SignatureReader` 在纠偏坐标读取数字拍号、调号和临时记号，`PrintedHeading` 仅建议印刷序号和有限速度词。`Scan.Head.pitch` 是自然音，`fifths` 及 `accidental` 的 99 表示未知或未标注；选区经 `Scan.applyKey` 转为实际 MIDI 后再入库，不能重复套调号。单张图可按谱头分曲，续页保留现有调拍号。`Scan.suggestedLine()` 在首次导入的首页按谱距变化建议起始行，其余页默认从第一行开始。多图由 `Pages.firstPage/lastPage` 和各 `Sheet.from/to` 指定闭区间。预览、统计、谱头和保存必须使用同一选区；仅入库区间内原图，按相对页号加已有页数重建照片锚点，页内符头序号仍按整页。`ScoreView.importPhotoNotes()` 接收 `[pitch,ticks,photo,source,boundary,join]`（末两项可缺省），其中 `source` 是整页识别序号而非选区内偏移。`Studio.locate()` 优先按音符锚点定位，再用页级元数据回退。新增、删除、撤销都要检查原图与笔迹锚点。笔迹按音符及谱面相对坐标记录，不是屏幕像素。
 5. `MusicXML` 不保存手写，PDF 保留渲染后的批注但不含教材照片；二者都不能替代完整备份。
 
 | 存储位置 | 内容与兼容性 |
@@ -103,7 +103,7 @@
 
 | 改动 | 优先回归（类名对应 [ui-tests](ui-tests) 或 [tests](tests) 下的文件） |
 |---|---|
-| 启动、导航、尺寸、语言 | `ActivityTest`、`StudioTest`、`BilingualStudioTest`、`BilingualExtrasTest`；检查中英文窄屏、手机横屏和 13 英寸级平板。 |
+| 启动、导航、尺寸、语言 | `ActivityTest`、`ScoreSpacingTest`、`StudioTest`、`BilingualStudioTest`、`BilingualExtrasTest`；检查中英文窄屏、手机横屏和 13 英寸级平板。 |
 | 书架、练习单、整理、续练 | `CatalogScreenTest`、`CatalogArtTest`、`ResumeCatalogTest`、`LibraryArchiveTest`；测试空库恢复、跨教材移动、合并去重和旋转。 |
 | 编辑、拖动、升级 | `DragTest`、`EditSessionTest`、`ScoreViewTest`、`UpgradeTest`；检查误触、旋转、撤销、放弃和重开。 |
 | 照片、文件、排谱 | `StaffReaderTest`、`BarReaderTest`、`RhythmTest`、`BeamLayoutTest`、`HeaderDialogTest`、`SignatureReaderTest`、`DocumentsTest`、`ProofViewTest`、`RecognitionTest`、`SheetTest`、`MusicXmlTest`。用 [16 音照片](samples/Etude.png) 和 [四小节 MusicXML](samples/Study.musicxml) 验证。 |

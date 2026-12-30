@@ -32,6 +32,8 @@ public class ScoreView extends View {
 
     private final ArrayDeque<Change> history=new ArrayDeque<>();
     private final float density;
+    private int spacingMode;
+    static final int AUTO=0,ROOMY=1,COMPACT=2,DENSE=3;
     private final int slop;
     private final ScorePage page=new ScorePage();
     private ScoreData score=new ScoreData();
@@ -139,6 +141,7 @@ public class ScoreView extends View {
     public ScoreView(Context context) {
         super(context);
         density=scale=getResources().getDisplayMetrics().density;
+        spacingMode=ScoreData.bound(context.getSharedPreferences("display",0).getInt("scoreSpacing",AUTO),AUTO,DENSE);
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
         prefs=context.getSharedPreferences("violin_score_v1",Context.MODE_PRIVATE);
         drafts=context.getSharedPreferences("violin_score_drafts_v1",Context.MODE_PRIVATE);
@@ -469,29 +472,58 @@ public class ScoreView extends View {
         setContentDescription(description.toString());
     }
 
+    int spacingMode(){return spacingMode;}
+    void spacingMode(int mode){
+        mode=ScoreData.bound(mode,AUTO,DENSE);
+        if(mode==spacingMode)return;
+        spacingMode=mode;
+        getContext().getSharedPreferences("display",0).edit().putInt("scoreSpacing",mode).apply();
+        follow=true;requestLayout();invalidate();
+    }
+    int previewBars(int mode){
+        if(getWidth()==0)return -1;
+        ScorePage previewPage=new ScorePage();
+        layoutScore(previewPage,mode,getWidth(),getHeight());
+        return previewPage.firstRowBars();
+    }
+    private float layoutScore(ScorePage target,int mode,int width,int height){
+        float inner=Math.max(1,width-getPaddingLeft()-getPaddingRight());
+        float available=Math.max(0,height-getPaddingTop()-getPaddingBottom());
+        float dp=inner/density;
+        boolean tablet=getResources().getConfiguration().smallestScreenWidthDp>=600;
+        // Separate horizontal spacing from magnification. In Auto, gain room
+        // mainly by closing gaps on wide staves, not shrinking the noteheads.
+        float spacing=mode==ROOMY?0:mode==COMPACT?21.5f:mode==DENSE?20f:
+                dp>=720?22f:dp>=500?25f:30f;
+        float cap=mode==DENSE?.9f:mode==COMPACT?1.04f:tablet?1.25f:2.4f;
+        float ceiling=density*cap;
+        float value=Math.min(ceiling,Math.min(inner/200f,density*Math.min(1.55f,Math.max(1.03f,dp/590f))));
+        target.layout(score,inner/value,spacing);
+        if(available>0){
+            if(target.row*value>available){
+                value=available/target.row;
+                target.layout(score,inner/value,spacing);
+            }
+            if(tablet)return value;
+            float min=Math.min(value,1.03f*density);
+            float max=Math.min(inner/200f,Math.max(value,Math.min(ceiling,inner/330f)));
+            // A long piece is scrollable; do not shrink or reflow it just
+            // because a toolbar, the proof panel or an overlay changed height.
+            if(target.row*min<=available&&target.rows()*target.row*min<=available*1.6f){
+                for(float candidate=max;candidate>=min-.001f;candidate-=.04f*density){
+                    target.layout(score,inner/candidate,spacing);
+                    if(target.row*target.rows()*candidate<=available)return candidate;
+                }
+            }
+            target.layout(score,inner/value,spacing);
+        }
+        return value;
+    }
     @Override protected void onMeasure(int ws,int hs) {
         int width=resolveSize(Math.round(360*density),ws);
-        float inner=Math.max(1,width-getPaddingLeft()-getPaddingRight());
-        float height=MeasureSpec.getMode(hs)==MeasureSpec.UNSPECIFIED?0:
-                Math.max(0,MeasureSpec.getSize(hs)-getPaddingTop()-getPaddingBottom());
-        // A staff has four 10-unit spaces. On tablets cap its height at 50 dp
-        // and let ScorePage use the extra width for notes instead of magnifying them.
-        // Use the window class, not the height left after opening a control panel.
-        boolean tablet=getResources().getConfiguration().smallestScreenWidthDp>=600;
-        float ceiling=density*(tablet?1.25f:2.4f);
-        float base=Math.min(ceiling,Math.min(inner/200f,density*Math.min(1.55f,Math.max(1.03f,inner/density/590f))));
-        scale=base;
-        page.layout(score,inner/scale);
-        if(height>0){
-            if(page.row*scale>height)scale=Math.min(scale,height/page.row);
-            float min=Math.min(scale,1.03f*density);
-            float max=Math.min(inner/200f,Math.max(scale,Math.min(ceiling,inner/330f)));
-            for(float value=max;value>=min-.001f;value-=.04f*density){
-                page.layout(score,inner/value);
-                if(page.row*page.rows()*value<=height){scale=value;break;}
-            }
-            page.layout(score,inner/scale);
-        }
+        int measured=MeasureSpec.getMode(hs)==MeasureSpec.UNSPECIFIED?0:MeasureSpec.getSize(hs);
+        float height=Math.max(0,measured-getPaddingTop()-getPaddingBottom());
+        scale=layoutScore(page,spacingMode,width,measured);
         float spare=Math.max(0,height-page.row*page.rows()*scale);
         canvasTop=Math.max(overlayTop,Math.round(spare*.45f));
         setMeasuredDimension(width,resolveSize(contentHeight(),hs));
