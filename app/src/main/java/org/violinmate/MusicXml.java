@@ -61,7 +61,7 @@ public final class MusicXml {
         return decodeScore(bytes,partIndex);
     }
     private static IOException badPart(){return new IOException(tr("分谱编号超出范围", "Part index out of range."));}
-    private static Song decodeScore(byte[] bytes,int partIndex)throws IOException {
+    private static Node scoreRoot(byte[] bytes,boolean keepAttributes)throws IOException {
         if (bytes == null || bytes.length == 0) throw new IOException(tr("乐谱文件为空", "The score file is empty."));
         if (bytes.length > 8 * MB) throw new IOException(tr("乐谱文件超过大小限制", "The score exceeds the file size limit."));
         if (bytes.length >= 2 && bytes[0] == 'P' && bytes[1] == 'K') {
@@ -69,9 +69,71 @@ public final class MusicXml {
             catch (IllegalArgumentException e) { throw new IOException(tr("MXL 压缩包格式错误", "Invalid MXL archive."), e); }
         }
         if (bytes.length > MAX_XML) throw new IOException(tr("乐谱 XML 不能超过 4 MiB", "Score XML cannot exceed 4 MiB."));
-        Node root = parse(bytes);
+        Node root = parse(bytes,keepAttributes);
         if (!root.name.equals("score-partwise") && !root.name.equals("score-timewise"))
             throw new IOException(tr("需要 MusicXML 乐谱", "Expected a MusicXML score."));
+        return root;
+    }
+
+    static Duet readDuet(byte[] bytes,int violinIndex)throws IOException {
+        if(violinIndex < -1 || violinIndex > 1)throw badPart();
+        Node root=scoreRoot(bytes,false);
+        return DuetReader.read(root,new Parts(root),violinIndex);
+    }
+
+    /** Extract from the original, not the range-limited, single-voice practice score. */
+    static byte[] pianoXml(byte[] bytes,int pianoIndex,boolean compressed)throws IOException {
+        Node root=scoreRoot(bytes,true);
+        Parts parts=new Parts(root);
+        if(pianoIndex<0||pianoIndex>=parts.ids.size())throw badPart();
+        String id=parts.ids.get(pianoIndex);
+        if(Collections.frequency(parts.ids,id)!=1)throw badPart();
+        List<Node> measures=parts.measures.get(pianoIndex);
+        if(measures.isEmpty()||parts.timewiseCount>measures.size())throw badPart();
+        boolean notes=false;
+        for(Node m:measures)if(m.has("note")){notes=true;break;}
+        if(!notes)throw badPart();
+        // Keep a timewise score timewise; its parts can change column order per measure.
+        if(root.name.equals("score-partwise"))filterParts(root,id);
+        else for(Node m:root.children)if(m.name.equals("measure"))filterParts(m,id);
+        // OMR tools may embed local filenames and absolute paths alongside the
+        // score. Derived parts keep credits but never forward private source data.
+        for(Node n:root.children)if(n.name.equals("identification")&&!n.children.isEmpty())
+            n.children.removeIf(field->field.name.equals("source")||field.name.equals("miscellaneous"));
+        Node list=root.child("part-list");
+        if(!list.children.isEmpty())list.children.removeIf(n->n.name.equals("part-group")||
+                (n.name.equals("score-part")&&!id.equals(n.id)));
+        StringBuilder xml=new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        appendNode(xml,root);
+        byte[] plain=xml.toString().getBytes(StandardCharsets.UTF_8);
+        if(plain.length>MAX_XML)throw new IOException(tr("乐谱 XML 不能超过 4 MiB", "Score XML cannot exceed 4 MiB."));
+        if(!compressed)return plain;
+        ByteArrayOutputStream out=new ByteArrayOutputStream();writeArchive(out,plain);return out.toByteArray();
+    }
+    private static void filterParts(Node parent,String id)throws IOException {
+        int column=0,found=0;
+        for(Iterator<Node> it=parent.children.iterator();it.hasNext();){
+            Node n=it.next();if(!n.name.equals("part"))continue;
+            column++;
+            if(id.equals(present(n.id)?n.id:"P"+column))found++;
+            else it.remove();
+        }
+        if(found!=1)throw badPart();
+    }
+    private static void appendNode(StringBuilder xml,Node n)throws IOException {
+        if(xml.length()>MAX_XML)throw new IOException(tr("乐谱 XML 不能超过 4 MiB", "Score XML cannot exceed 4 MiB."));
+        xml.append('<').append(n.name);
+        if(n.attributes!=null)xml.append(n.attributes);
+        if(n.children.isEmpty()&&n.value.isEmpty()){xml.append("/>");return;}
+        xml.append('>');
+        if(n.children.isEmpty())xml.append(xmlText(n.value));
+        else for(Node child:n.children)appendNode(xml,child);
+        xml.append("</").append(n.name).append('>');
+    }
+    private static String xmlText(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
+
+    private static Song decodeScore(byte[] bytes,int partIndex)throws IOException {
+        Node root=scoreRoot(bytes,false);
         Parts parts=new Parts(root);
         if(partIndex>=parts.names.length)throw badPart();
         if(partIndex>=0)return new Importer().convert(root,parts,partIndex);
@@ -150,7 +212,8 @@ public final class MusicXml {
             "(?:PUBLIC\\s+(?:\"[^\"<>]*\"|'[^'<>]*')\\s+|SYSTEM\\s+)" +
             "(?:\"[^\"<>]*\"|'[^'<>]*')\\s*>");
 
-    private static Node parse(byte[] bytes) throws IOException {
+    private static Node parse(byte[] bytes)throws IOException{return parse(bytes,false);}
+    private static Node parse(byte[] bytes,boolean keepAttributes) throws IOException {
         Charset encoding = StandardCharsets.UTF_8;
         if (bytes.length >= 2) {
             int prefix = ((bytes[0] & 255) << 8) | (bytes[1] & 255);
@@ -171,7 +234,7 @@ public final class MusicXml {
         }
         if (xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY") || xml.indexOf(0) >= 0)
             throw new IOException(tr("禁止自定义 DTD 或实体声明", "Custom DTDs and entity declarations are not allowed."));
-        Tree tree = new Tree();
+        Tree tree = new Tree(keepAttributes);
         try {
             SAXParserFactory factory = SAXParserFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -185,10 +248,12 @@ public final class MusicXml {
         return tree.root;
     }
 
-    private static final class Node {
+    static final class Node {
         final String name;
         String type, number, path, id, tempo, value = "";
-        boolean extraSound;
+        boolean extraSound,implicit;
+        String attributes;
+        int ordinal;
         List<Node> children = Collections.emptyList();
         Node(String name) { this.name = name; }
         Node child(String key) {
@@ -207,6 +272,8 @@ public final class MusicXml {
         final StringBuilder text = new StringBuilder();
         Node root;
         int count;
+        final boolean keepAttributes;
+        Tree(boolean keepAttributes){this.keepAttributes=keepAttributes;}
         @Override public InputSource resolveEntity(String publicId, String systemId) throws SAXException {
             throw new SAXException(tr("禁止外部实体", "External entities are not allowed."));
         }
@@ -214,6 +281,20 @@ public final class MusicXml {
             if (++count > 100000 || stack.size() >= 64 || a.getLength() > 64)
                 throw new SAXException(tr("乐谱结构过于复杂", "The score structure is too complex."));
             Node n = new Node(local.isEmpty() ? qName : local);
+            n.implicit="yes".equals(a.getValue("implicit"));
+            if(keepAttributes){
+                StringBuilder attrs=new StringBuilder();
+                if(stack.isEmpty())attrs.append(" xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
+                for(int i=0;i<a.getLength();i++){
+                    String ns=a.getURI(i),key=a.getLocalName(i);
+                    if(key.isEmpty())key=a.getQName(i);
+                    if("http://www.w3.org/1999/xlink".equals(ns))key="xlink:"+key;
+                    else if("http://www.w3.org/XML/1998/namespace".equals(ns))key="xml:"+key;
+                    else if(!ns.isEmpty())continue;
+                    attrs.append(' ').append(key).append("=\"").append(xmlText(a.getValue(i)).replace("\"","&quot;")).append('"');
+                }
+                if(attrs.length()!=0)n.attributes=attrs.toString();
+            }
             n.type = a.getValue("type");
             n.number = a.getValue("number");
             n.path = a.getValue("full-path");
@@ -246,7 +327,7 @@ public final class MusicXml {
         try { return Integer.parseInt(text); }
         catch (NumberFormatException e) { throw new IOException(tr("无效的数字：", "Invalid number: ") + field, e); }
     }
-    private static boolean meter(int beats, int unit) {
+    static boolean meter(int beats, int unit) {
         return beats >= 1 && beats <= 12 && (unit == 2 || unit == 4 || unit == 8 || unit == 16);
     }
     private static boolean triplet(int ticks) { return ticks % 3 != 0; }
@@ -430,7 +511,8 @@ public final class MusicXml {
             .append(left?(right?"continue":"end"):"begin").append("</beam>");
     }
 
-    private static final class Parts {
+    static final class Parts {
+        final List<String> ids=new ArrayList<>();
         final List<List<Node>> measures=new ArrayList<>();
         final String[] names;
         int timewiseCount;
@@ -444,7 +526,6 @@ public final class MusicXml {
                 checkCount(++declarations);
                 if(present(n.id)&&present(n.text("part-name")))labels.put(n.id,n.text("part-name"));
             }
-            List<String> ids=new ArrayList<>();
             if(root.name.equals("score-partwise")){
                 for(Node p:root.children)if(p.name.equals("part")){
                     checkCount(ids.size()+1);
@@ -464,7 +545,7 @@ public final class MusicXml {
                             index=ids.size();checkCount(index+1);ids.add(id);indices.put(id,index);
                             measures.add(new ArrayList<>());
                         }
-                        Node bar=new Node("measure");bar.children=p.children;
+                        Node bar=new Node("measure");bar.children=p.children;bar.number=m.number;bar.implicit=m.implicit;bar.ordinal=timewiseCount;
                         measures.get(index).add(bar);
                     }
                 }
@@ -477,7 +558,7 @@ public final class MusicXml {
         }
     }
 
-    private static final class Importer {
+    static final class Importer {
         final Song song = new Song();
         final ArrayList<int[]> rows = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>(), slurs = new HashSet<>();
@@ -530,7 +611,7 @@ public final class MusicXml {
             if(sound&&soundTempo==0)soundTempo=value;
             if(!sound&&metronomeTempo==0)metronomeTempo=value;
         }
-        private void sound(Node n){
+        void sound(Node n){
             if(n.tempo!=null)tempo(n.tempo,1,true);
             if(n.extraSound||!n.children.isEmpty())expressionLoss();
         }
@@ -551,7 +632,7 @@ public final class MusicXml {
             for(Node child:n.children)if(child.name.equals("beat-unit-dot")){dot*=.5;factor+=dot;}
             tempo(n.text("per-minute"),factor,false);
         }
-        private void direction(Node n){
+        void direction(Node n){
             for(Node item:n.children){
                 if(item.name.equals("sound"))sound(item);
                 if(!item.name.equals("direction-type"))continue;
@@ -568,8 +649,11 @@ public final class MusicXml {
             }
         }
         Song convert(Node root,Parts parts,int index) throws IOException {
+            return convert(root,parts,index,false);
+        }
+        Song convert(Node root,Parts parts,int index,boolean duet) throws IOException {
             song.partIndex=index;song.partNames=parts.names;
-            if(parts.names.length>1)warnings.add(tr("多乐器：仅导入第 "+(index+1)+" 个分谱", "Multiple instruments: only part "+(index+1)+" imported"));
+            if(!duet&&parts.names.length>1)warnings.add(tr("多乐器：仅导入第 "+(index+1)+" 个分谱", "Multiple instruments: only part "+(index+1)+" imported"));
             List<Node> selected=parts.measures.get(index);
             if(parts.timewiseCount>selected.size())warnings.add(tr("部分小节缺失所选分谱", "Some measures lack the selected part"));
             header(root);
@@ -641,7 +725,7 @@ public final class MusicXml {
             }
         }
 
-        private static double positive(String text,String field)throws IOException{
+        static double positive(String text,String field)throws IOException{
             try{
                 double v=Double.parseDouble(text);
                 if(v>0&&v<=Integer.MAX_VALUE)return v;
@@ -651,8 +735,8 @@ public final class MusicXml {
         private void tieLoss(){
             warnings.add(tr("不完整、跨休止或不同音高的延音线已忽略", "Incomplete, resting or mismatched ties were ignored"));
         }
-        private static final int START=1,STOP=2;
-        private int tieType(Node mark){
+        static final int START=1,STOP=2;
+        int tieType(Node mark){
             if("start".equals(mark.type))return START;
             if("stop".equals(mark.type))return STOP;
             if("continue".equals(mark.type))return START|STOP;
@@ -726,7 +810,12 @@ public final class MusicXml {
             rows.add(row);
         }
 
-        int pitch(Node note) throws IOException {
+        int pitch(Node note)throws IOException {
+            int midi=rawPitch(note);
+            if (midi < 55 || midi > 96) warnings.add(tr("超出 G3–C7 的音已移至音域边界", "Pitches outside G3–C7 were moved to the nearest limit"));
+            return Math.max(55, Math.min(96, midi));
+        }
+        int rawPitch(Node note) throws IOException {
             Node p=note.child("pitch");
             int step = STEPS.indexOf(p.text("step").toUpperCase(Locale.ROOT));
             int octave = p.integer("octave", -1);
@@ -753,12 +842,10 @@ public final class MusicXml {
                 if(alter!=0)warnings.add(tr("部分变音根据临时记号推算，请核对", "Some pitches inferred from displayed accidentals; please check"));
             }
             originalPitch=(octave+1)*12+NATURAL[step]+alter;
-            int midi=(int)Math.round(originalPitch);
-            if (midi < 55 || midi > 96) warnings.add(tr("超出 G3–C7 的音已移至音域边界", "Pitches outside G3–C7 were moved to the nearest limit"));
-            return Math.max(55, Math.min(96, midi));
+            return (int)Math.round(originalPitch);
         }
 
-        int duration(Node n) throws IOException {
+        double exactDuration(Node n) throws IOException {
             Node mod = n.child("time-modification");
             int actual = mod.integer("actual-notes", 1), normal = mod.integer("normal-notes", 1);
             if (actual <= 0 || normal <= 0) throw new IOException(tr("无效连音比例", "Invalid tuplet ratio."));
@@ -781,6 +868,10 @@ public final class MusicXml {
                 exact *= (double)normal / actual;
             }
             if (!Double.isFinite(exact)||exact <= 0) throw new IOException(tr("时值 duration 必须为正数", "duration must be positive."));
+            return exact;
+        }
+        int duration(Node n)throws IOException{
+            double exact=exactDuration(n);
             int nearest = LENGTH[0];
             for (int len : LENGTH) if (Math.abs(len-exact) < Math.abs(nearest-exact)) nearest = len;
             if (exact != nearest) warnings.add(tr("部分时值已近似到支持的长度", "Some durations were rounded to supported values"));

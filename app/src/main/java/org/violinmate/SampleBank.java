@@ -24,12 +24,20 @@ final class SampleBank {
     }
 
     // Only read files before starting AudioTrack. Loads at most 4.1 MiB across both banks.
-    synchronized void prepare(Source source, int[][] notes, int first, int last, boolean bowed) {
+    void prepare(Source source, int[][] notes, int first, int last, boolean bowed) {
+        boolean[] required = new boolean[128];
+        for (int i=first;i<=last;i++) {
+            int key=notes[i][0];
+            if (key>0 && key<128) required[key]=true;
+        }
+        prepare(source,required,bowed);
+    }
+
+    synchronized void prepare(Source source, boolean[] required, boolean bowed) {
         short[][] bank = bowed ? violin : piano;
         boolean[] attempted = new boolean[128];
-        for (int i = first; i <= last && !Thread.currentThread().isInterrupted(); i++) {
-            int key = notes[i][0];
-            if (key <= 0) continue;
+        for (int key = 1; key < required.length && !Thread.currentThread().isInterrupted(); key++) {
+            if (!required[key]) continue;
             int k = root(key, bowed);
             if (bank[k] != null || attempted[k]) continue;
             attempted[k] = true;
@@ -73,6 +81,7 @@ final class SampleBank {
         int k = root(key, bowed);
         short[] data = (bowed ? violin : piano)[k];
         double hz = frequency(key, reference);
+        if (!bowed && key < PIANO[0] - 6) return bass(data, hz);
         if (data == null || Math.abs(key - k) > 6) return synth(hz, bowed);
         double step = hz / frequency(k, 440) * RATE / Playback.RATE;
         // Keep the bow attack, crossfade a central sustained region on long tones.
@@ -88,6 +97,24 @@ final class SampleBank {
                 y += t * (interpolate(data, x - cycle) - y);
             }
             return y / 42500.0;
+        };
+    }
+
+    // The bundled upright starts at F3. Reuse its recorded hammer and soundboard
+    // at the second partial rather than stretching a hammer transient over several
+    // octaves. Add the missing fundamental and slightly inharmonic low strings.
+    private static Voice bass(short[] data, double hz) {
+        double step = 2*hz/frequency(PIANO[0],440)*RATE/Playback.RATE;
+        double omega = 2*Math.PI*hz/Playback.RATE;
+        return age -> {
+            double phase=age*omega, t=age/(double)Playback.RATE;
+            double attack=Math.min(1,t/.012);
+            double fundamental=.19*Math.sin(phase)+.052*Math.sin(phase*1.0016);
+            double strings=.062*Math.sin(phase*3.002)+.025*Math.sin(phase*4.006);
+            double x=age*step;
+            double upright=data==null ? .1*Math.sin(phase*2.0007)*Math.exp(-2.0*t)*attack
+                    : x<data.length-1 ? interpolate(data,x)/77000.0 : 0;
+            return upright+attack*(fundamental*Math.exp(-1.12*t)+strings*Math.exp(-2.3*t));
         };
     }
 

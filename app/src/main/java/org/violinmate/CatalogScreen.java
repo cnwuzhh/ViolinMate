@@ -356,6 +356,12 @@ final class CatalogScreen {
             String prefix=m.number==0||titleOf(m).matches("^(第\\s*"+m.number+"\\s*首|"+m.number+"[.、 ]).*" )?"":m.number+". ";desc.addView(title(prefix+titleOf(m),phone?15:16));space(desc,4);
             int g=grades.get(m.id);String label=states()[m.state];
             String meta=marker(m)+groupOf(m)+(g==0?"":"   "+tr(g+" 级","Grade "+g))+(store.drafts.contains(m.id)?tr("   草稿","   Draft"):"");
+            boolean duet=a.getSharedPreferences("violin_score_v1",0).getString(m.id,"").contains("\"duetPart\":");
+            if(duet){
+                String part=store.device.getBoolean("piano:"+m.id,false)?tr("钢琴","Piano"):tr("小提琴","Violin");
+                int bar=store.device.getInt("bar:"+m.id,-1);
+                meta=tr("双分谱","Duet")+" · "+part+(bar<0?"":" · "+Main.barLabel(bar+1))+"   "+meta;
+            }
             if(width<400)meta+="   "+label;
             TextView sub=text(meta,13,DIM,false);tag(sub,"catMeta:"+m.id);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);desc.addView(sub);
             if(manage&&!phone)r.addView(text(m.source(),13,DIM,false),dp(100),-2);
@@ -364,7 +370,7 @@ final class CatalogScreen {
             if(!selecting)r.addView(icon("⋯",tr("详情","Details"),()->actions.details(m)),dp(40),dp(46));
             outer.setOnLongClickListener(v->{toggle(m.id);return true;});
             outer.setOnClickListener(v->{if(selecting)toggle(m.id);else if(manage&&context!=null){focus=m.id;notifyDataSetChanged();renderContext();}
-                else if(m.trash||manage)actions.details(m);else launch(m,tab==1,m.state==PROOF&&store.db.getInt("photos:"+m.id,0)>0);});
+                else if(m.trash||manage)actions.details(m);else launch(m,tab==1||duet,m.state==PROOF&&store.db.getInt("photos:"+m.id,0)>0);});
             return outer;
         }
     }

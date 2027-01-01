@@ -155,6 +155,11 @@ final class CatalogActions {
         action(p,tr("编辑曲目信息","Edit details"),()->edit(m),3);
         action(p,tr("加入练习单","Add to list"),()->chooseQueue(Collections.singleton(m.id)),3);
         if(m.lists.contains(c.queue))action(p,tr("移出：","Remove from: ")+listLabel(c.queue),()->membership(Collections.singleton(m.id),c.queue,false),0);
+        String saved=a.getSharedPreferences("violin_score_v1",0).getString(m.id,"");
+        if(saved.contains("\"duetPart\":"))info(p,tr("练习方式","Practice"),tr("单练 / 合练","Solo / Duet"));
+        else action(p,tr("启用合练 / 关联总谱","Enable duet / Link score"),()->{
+            c.dismiss();a.openFromCatalog(m.id,true,false);if(m.id.equals(a.id))a.files.enableDuet();
+        },0);
         action(p,tr("导出乐谱 / 关联原图","Export / Attach images"),()->{c.dismiss();a.filesFromCatalog(m.id);},0);
         action(p,tr("复制曲谱","Duplicate"),()->copy(m),0);
         action(p,tr("移至回收站","Move to trash"),()->trash(Collections.singleton(m.id),true),4);

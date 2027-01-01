@@ -19,7 +19,7 @@ import java.util.*;
 /** MusicXML exchange and optional reference images. User documents are never overwritten without the picker. */
 final class LibraryFiles {
     private static final int XML=103, WRITE_XML=104, WRITE_PDF=105, MORE_IMAGE=107,
-            WRITE_MXL=108, WRITE_ORIGINAL=109;
+            WRITE_MXL=108, WRITE_ORIGINAL=109, LINK=110, PIANO_XML=111, PIANO_MXL=112;
     private static final int MAX_INPUT=8*1024*1024;
     private final Main a;
     private final SharedPreferences db;
@@ -95,6 +95,15 @@ final class LibraryFiles {
             menu.add(tr("原样导出源文件","Export unchanged original"));
             menu.add(tr("从原文件重新导入为新曲","Reimport original as a new score"));
         }
+        if(score.data().duetPart>=0){
+            menu.set(2,tr("导出小提琴 · MusicXML","Export violin MusicXML"));
+            menu.set(3,tr("导出小提琴 · MXL","Export violin MXL"));
+            menu.set(4,tr("小提琴 PDF（含批注）","Violin PDF with annotations"));
+            if(original(a.id).isFile()){
+                menu.add(tr("导出钢琴 · MusicXML","Export piano MusicXML"));
+                menu.add(tr("导出钢琴 · MXL","Export piano MXL"));
+            }
+        }
         new AlertDialog.Builder(a).setTitle(tr("乐谱文件","Score files")).setItems(menu.toArray(new String[0]),(d,i)->{
             switch(i){
                 case 0:pick(XML);break;
@@ -106,6 +115,8 @@ final class LibraryFiles {
                 case 6:pages();break;
                 case 7:info(false,null,"");break;
                 case 8:export(WRITE_ORIGINAL);break;
+                case 10:export(PIANO_XML);break;
+                case 11:export(PIANO_MXL);break;
                 case 9:readXml(null,original(a.id),new CatalogStore.Item(db,a.id).book);break;
             }
         }).show();
@@ -118,14 +129,15 @@ final class LibraryFiles {
         catch(ActivityNotFoundException | SecurityException e){cancelImport();a.hint(tr("无法打开系统文件选择器", "Cannot open the file picker."));}
     }
     private void pick(int code){
-        boolean xml=code==XML;
+        boolean xml=code==XML||code==LINK;
         start(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(xml?"*/*":"image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,!xml),code);
     }
     private void export(int code){
         String title=a.rawTitle().replaceAll("[\\p{Cntrl}/:*?<>|]","_").replace((char)92,'_').replace((char)34,'_');
         if(title.length()>60)title=title.substring(0,60);
-        boolean raw=code==WRITE_ORIGINAL,mxl=code==WRITE_MXL;
+        boolean raw=code==WRITE_ORIGINAL,mxl=code==WRITE_MXL||code==PIANO_MXL;
+        if(code==PIANO_XML||code==PIANO_MXL)title+="-piano";
         if(raw)try(InputStream in=new FileInputStream(original(a.id))){mxl=in.read()=='P'&&in.read()=='K';}
         catch(IOException e){a.message(tr("原文件不可用","Original unavailable"),errorDetail(e));return;}
         String ext=code==WRITE_PDF?".pdf":mxl?".mxl":".musicxml";
@@ -161,10 +173,11 @@ final class LibraryFiles {
     void result(int code,Intent data){
         String book=pendingBook;cancelImport();
         Uri file=data==null?null:data.getData();
+        if(code==LINK){if(file!=null)link(file);return;}
         if(code==XML){if(file!=null)readXml(file,null,book);return;}
         if(code==MORE_IMAGE){if(data!=null&&a.id!=null)attach(data);return;}
-        if(file==null||a.id==null||!(code==WRITE_XML||code==WRITE_MXL||code==WRITE_PDF||code==WRITE_ORIGINAL))return;
-        String id=a.id,title=a.rawTitle();
+        if(file==null||a.id==null||!(code==WRITE_XML||code==WRITE_MXL||code==WRITE_PDF||code==WRITE_ORIGINAL||code==PIANO_XML||code==PIANO_MXL))return;
+        String id=a.id,title=a.rawTitle();int lead=score.data().duetPart;
         // Snapshot the editor on the UI thread. Serialize, compress and write off it.
         String snapshot=code==WRITE_XML||code==WRITE_MXL?score.snapshot():null;
         CatalogStore.Item item=new CatalogStore.Item(db,id);
@@ -174,6 +187,9 @@ final class LibraryFiles {
         background(tr("正在保存…","Saving…"),()->{
             byte[] bytes;
             if(code==WRITE_ORIGINAL){try(InputStream in=new FileInputStream(original(id))){bytes=readSource(in);}}
+            else if(code==PIANO_XML||code==PIANO_MXL){
+                try(InputStream in=new FileInputStream(original(id))){bytes=MusicXml.pianoXml(readSource(in),1-lead,code==PIANO_MXL);}
+            }
             else if(code==WRITE_PDF)bytes=pdf.toByteArray();
             else{
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -184,10 +200,10 @@ final class LibraryFiles {
             try(OutputStream dest=a.getContentResolver().openOutputStream(file,"wt")){
                 if(dest==null)throw new IOException(tr("无法写入所选位置","Cannot write to the selected location."));dest.write(bytes);
             }
-            return ()->a.hint(tr("已导出 ","Exported ")+(code==WRITE_ORIGINAL?tr("原文件","original"):code==WRITE_PDF?"PDF":code==WRITE_MXL?"MXL":"MusicXML"));
+            return ()->a.hint(tr("已导出 ","Exported ")+(code==WRITE_ORIGINAL?tr("原文件","original"):code==WRITE_PDF?"PDF":(code==WRITE_MXL||code==PIANO_MXL)?"MXL":"MusicXML"));
         });
     }
-    private static byte[] readSource(InputStream in)throws IOException{
+    static byte[] readSource(InputStream in)throws IOException{
         if(in==null)throw new IOException(tr("无法打开原文件","Cannot open source file."));
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] block=new byte[16384];
         for(int n;(n=in.read(block))!=-1;){
@@ -197,7 +213,8 @@ final class LibraryFiles {
         return bytes.toByteArray();
     }
     private static final class Import {
-        MusicXml.Song song;File staged;
+        MusicXml.Song song;File staged;Duet duet;boolean piano;String warning="";
+        int chosen(){return piano?duet.pianoIndex:song.partIndex;}
         void discard(){if(staged!=null&&staged.isFile())staged.delete();}
     }
     private void readXml(Uri file,File source,String book){
@@ -207,11 +224,44 @@ final class LibraryFiles {
             try(InputStream in=source!=null?new FileInputStream(source):a.getContentResolver().openInputStream(file)){
                 bytes=readSource(in);
             }
-            incoming.song=MusicXml.readBytesScore(bytes);
+            try{incoming.duet=MusicXml.readDuet(bytes,-1);}
+            catch(IOException invalid){incoming.warning=errorDetail(invalid);}
+            incoming.song=incoming.duet==null?MusicXml.readBytesScore(bytes):incoming.duet.violin;
             incoming.staged=File.createTempFile("import-",".tmp",a.getCacheDir());
             try(OutputStream out=new FileOutputStream(incoming.staged)){out.write(bytes);}
             return ()->info(true,incoming,book);
         },incoming::discard);
+    }
+    void enableDuet(){
+        if(a.id==null||score.data().duetPart>=0)return;
+        if(score.hasDraft()||score.inSession()){a.hint(tr("请先处理未完成的草稿","Resolve the unfinished draft first."));return;}
+        if(original(a.id).isFile())link(null);else pick(LINK);
+    }
+    private void link(Uri uri){
+        String id=a.id;File dest=original(id);Import pending=new Import();
+        background(tr("核对小提琴和钢琴分谱…","Checking violin and piano parts…"),()->{
+            byte[] data;
+            try(InputStream in=uri==null?new FileInputStream(dest):a.getContentResolver().openInputStream(uri)){data=readSource(in);}
+            Duet parsed=MusicXml.readDuet(data,-1);
+            if(parsed==null)throw new IOException(tr("需要钢琴与小提琴双分谱原件","Choose a violin and piano score."));
+            if(uri!=null){
+                pending.staged=File.createTempFile("link-",".tmp",a.getCacheDir());
+                try(OutputStream out=new FileOutputStream(pending.staged)){out.write(data);}
+            }
+            return ()->{
+                if(!id.equals(a.id)){pending.discard();return;}
+                String problem=Ensemble.mismatch(score.data(),parsed);
+                if(!problem.isEmpty()){pending.discard();a.message(tr("不能关联伴奏","Cannot link accompaniment"),problem);return;}
+                new AlertDialog.Builder(a).setTitle(tr("为此曲启用合练？","Enable duet?"))
+                    .setMessage(tr("请确认当前曲谱是《"+parsed.violin.title+"》的小提琴分谱。仅关联钢琴伴奏，不改变当前音符和批注。",
+                         "Check that this is the violin part of “"+parsed.violin.title+"”. Your notes and annotations will not change."))
+                    .setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("关联钢琴伴奏","Link piano"),(d,i)->{
+                        if(!id.equals(a.id)||score.inSession()||score.hasDraft())return;
+                        if(uri!=null&&(dest.exists()||!pending.staged.renameTo(dest))){a.hint(tr("未能保存原件","Could not store the original."));return;}
+                        score.linkPart(parsed.violin.partIndex);a.band.attach(parsed);a.refresh();
+                    }).setOnDismissListener(d->pending.discard()).show();
+            };
+        },pending::discard);
     }
     private void attach(Intent data){
         ArrayList<Uri> uris=new ArrayList<>();ClipData clip=data.getClipData();
@@ -265,13 +315,14 @@ final class LibraryFiles {
         if(song.partNames.length>1){
             Button parts=new Button(a);parts.setTag("importPart");parts.setAllCaps(false);
             parts.setBackground(a.box(0xffe3f4ef));parts.setTextColor(0xff00695f);parts.setMinimumHeight(a.dp(46));
-            parts.setText(tr("切换分谱 · ","Choose part · ")+(song.partIndex+1)+". "+song.partNames[song.partIndex]+"  ▾");
+            parts.setText((incoming.duet==null?tr("切换分谱 · ","Choose part · "):tr("我的乐器 · ","My instrument · "))+(incoming.chosen()+1)+". "+song.partNames[incoming.chosen()]+"  ▾");
             parts.setOnClickListener(v->{
                 String[] labels=new String[song.partNames.length];
                 for(int i=0;i<labels.length;i++)labels[i]=(i+1)+". "+song.partNames[i];
                 new AlertDialog.Builder(a).setTitle(tr("选择要练习的分谱","Select a part to practice"))
-                    .setSingleChoiceItems(labels,song.partIndex,(d,i)->{
-                        d.dismiss();if(i==song.partIndex)return;
+                    .setSingleChoiceItems(labels,incoming.chosen(),(d,i)->{
+                        d.dismiss();if(i==incoming.chosen())return;
+                        if(incoming.duet!=null){incoming.piano=i==incoming.duet.pianoIndex;previewPart(incoming,preview);return;}
                         background(tr("读取分谱…","Reading part…"),()->{
                             MusicXml.Song selected;
                             try(InputStream in=new FileInputStream(incoming.staged)){selected=MusicXml.readBytesScore(readSource(in),i);}
@@ -282,7 +333,7 @@ final class LibraryFiles {
             preview.addView(parts,-1,-2);
         }
         String keyName=song.fifths==0?tr("无升降","No sharps/flats"):Math.abs(song.fifths)+(song.fifths>0?"♯":"♭");
-        String details=song.notes.length+tr(" 个音符 / 休止 · "," notes / rests · ")+song.beats+"/"+song.unit+" · "+keyName;
+        String details=incoming.duet!=null?(incoming.duet.bars.length-1)+tr(" 小节 · "," bars · ")+song.beats+"/"+song.unit+" · "+keyName:song.notes.length+tr(" 个音符 / 休止 · "," notes / rests · ")+song.beats+"/"+song.unit+" · "+keyName;
         if(!song.movement.isEmpty()&&!song.movement.equals(song.title))details+="\n"+song.movement;
         if(!song.tempoText.isEmpty()&&!song.movement.contains(song.tempoText))details+="\n"+song.tempoText;
         if(song.tempo>0)details+=((song.movement.isEmpty()&&song.tempoText.isEmpty())?"\n":" · ")+tr("四分音符 = ","Quarter note = ")+song.tempo;
@@ -305,11 +356,19 @@ final class LibraryFiles {
             }
         };
         music.setBackgroundColor(0xffffffff);music.setContentDescription(tr("分谱开头预览","Beginning of the selected part"));
-        preview.addView(music,-1,a.dp(124));
-        String message=song.warning;
+        if(incoming.piano){
+            DuetView keys=new DuetView(a);keys.bind(incoming.duet,1,ScoreView.AUTO);preview.addView(keys,-1,a.dp(185));
+        }else preview.addView(music,-1,a.dp(124));
+        String message=incoming.warning.isEmpty()?song.warning:incoming.warning+"\n"+song.warning;
         if(song.composer.length()>256||song.opus.length()>256)message+=tr("\n曲库中的作曲家和作品编号最多保留 256 字符。","\nComposer and work number are limited to 256 characters in this library.");
         if(!message.isEmpty()){
             TextView warning=a.text(message.trim(),14);warning.setTag("importWarning");warning.setTextColor(0xff9e4919);preview.addView(warning);
+        }
+        if(incoming.duet!=null){
+            int first=0;for(Duet.Event e:incoming.duet.events)if(e.staff==2&&e.pitch>0){first=incoming.duet.bar(e.tick)+1;break;}
+            String hint=tr("保存为一首曲目，保留小提琴和钢琴分谱。小提琴从第 "+first+" 小节进入。保存后可单练或合练。",
+                "Both violin and piano are kept in one score. Violin enters in bar "+first+". Practice solo or as a duet.");
+            TextView info=a.text(hint,14);info.setTag("duetSummary");info.setBackground(a.box(Studio.PALE));preview.addView(info);return;
         }
         preview.addView(a.text(tr("练习谱仅取所选分谱的首声部。原文件另存，可随时原样导出。",
                     "Practice uses the first voice of the selected part. The original file is kept for unchanged export."),14));
@@ -356,11 +415,13 @@ final class LibraryFiles {
                             long tempo=Math.round(chosen.tempo*(chosen.unit/4.0));
                             if(tempo>=30&&tempo<=240)item.tempo=(int)tempo;
                             score.load(key,null);score.replace(chosen);
+                            if(incoming.duet!=null)score.linkPart(chosen.partIndex);
                         }
                         item.write(edit);edit.putInt("serial",db.getInt("serial",0)+1);
                     }
                     edit.putString("name:"+key,name.isEmpty()?tr("未命名","Untitled"):name).putInt("grade:"+key,pos==0?0:pos+2).apply();
-                    if(fresh)a.open(key);else a.refresh();
+                    if(incoming!=null&&incoming.duet!=null)a.openDuet(key,incoming.duet,incoming.piano);
+                    else if(fresh)a.open(key);else a.refresh();
                 }).create();
         if(incoming!=null)dialog.setOnDismissListener(d->incoming.discard());dialog.show();
     }

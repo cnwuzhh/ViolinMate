@@ -24,12 +24,19 @@ public class Main extends Activity {
     ImageView original;
     private FrameLayout page;
     Studio ui;
+    Ensemble band;
+    TakeRecorder take;
+    boolean record,click;
+    private boolean recording,duetPlaying,both;
+    boolean recordPass;
+    boolean metroOnly(){return metronome;}
+    private int playedBar=-1,initialTick;
     int screen=PRACTICE,bpm,start=-1,end=-1,mode;
     boolean running,quick,full,fold,writing,loop,violin;
     private final Runnable hideHint=()->status.setVisibility(View.GONE);
     String id;
     private int reference,preBars,division,speedStep,requested,from,to,practiceTempo,round,session;
-    private boolean click,echo,metronome,following;
+    private boolean echo,metronome,following;
     private AlertDialog tuner;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     GradientDrawable box(int color){
@@ -86,14 +93,18 @@ public class Main extends Activity {
         original=new ImageView(this);original.setScaleType(ImageView.ScaleType.FIT_CENTER);original.setBackgroundColor(0xffdededa);
         original.setOnClickListener(v->files.zoom());original.setOnLongClickListener(v->{files.pages();return true;});
         score=new ScoreView(this);files=new LibraryFiles(this,library,score);
-        for(View surface:new View[]{original,score})desk.addView(surface);
+        band=new Ensemble(this,score);take=new TakeRecorder(this);mic.setRecorder(take);
+        take.position=bar->{score.selectBar(bar);band.forgetPosition();if(band.layout()!=0)band.sheet.position(band.time(score.index()));};
+        take.retry=this::retry;
+        score.countListener=this::countIn;
+        for(View surface:new View[]{original,score,band.sheet})desk.addView(surface);
         page.addView(desk,new FrameLayout.LayoutParams(-1,-1));
         ui=new Studio(this,page,desk,score);
         status=text("",14);status.setMaxLines(3);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setTextColor(Color.WHITE);status.setBackground(box(0xf2203543));status.setVisibility(View.GONE);status.setElevation(dp(7));
         page.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM));
-        score.setOnClickListener(v->{if(editing()||quick){ui.update();preview();}else if(!running)hint(score.getContentDescription().toString());});
-        score.longNote=()->{if(!running&&!full&&screen==PRACTICE)quickEdit();};
+        score.setOnClickListener(v->{band.forgetPosition();if(editing()||quick){ui.update();preview();}else if(!running)hint(score.getContentDescription().toString());});
+        score.longNote=()->{if(!running&&!full&&!band.active()&&screen==PRACTICE)quickEdit();};
         score.blankTap=()->{if(quick)endQuick();else if(full)fullscreen(false);};
         score.afterPitch=()->{ui.update();preview();};
         files.restoreImport(state);
@@ -104,7 +115,8 @@ public class Main extends Activity {
         // Rebinding after rotation, restore or a locale change is not a new visit.
         loadScore(last,true,false);
         if(state!=null&&id!=null&&id.equals(state.getString("id"))){
-            requested=state.getInt("requested");loop=state.getBoolean("loop");
+            band.restore(state);
+            requested=0;loop=state.getBoolean("loop");
             int cursor=state.getInt("cursor");score.select(cursor);
             start=state.getInt("start",-1);end=state.getInt("end",-1);
             int restore=state.getInt("screen");
@@ -151,8 +163,8 @@ public class Main extends Activity {
         }).show();
     }
     @Override public void onBackPressed(){
-        if(running)stop();else if(quick)endQuick();else if(full)fullscreen(false);else if(writing)handwriting();
-        else if(editing())leaveEdit();else if(screen==PHRASE)navigate(PRACTICE);
+        if(running)stopByUser();else if(quick)endQuick();else if(full)fullscreen(false);else if(writing)handwriting();
+        else if(editing())leaveEdit();else if(band.active())band.toggle();else if(screen==PHRASE)navigate(PRACTICE);
         else if(original.isShown()){files.show(0,false);refresh();}else super.onBackPressed();
     }
     private void leave(Runnable next){
@@ -172,7 +184,9 @@ public class Main extends Activity {
         if(next!=PRACTICE)navigate(next);
     }
     void navigate(int next){
-        if(next==screen)return;
+        if(next==screen){if(band.active())band.toggle();return;}
+        if(band.keys()&&next!=PRACTICE){hint(tr("请先切换至小提琴分谱","Switch to the violin part first."));return;}
+        band.together=false;record=false;
         stop();endQuick();
         if(editing()){leave(()->navigate(next));return;}
         if(next==PROOF){
@@ -198,14 +212,14 @@ public class Main extends Activity {
     }
     void fold(){fold=!fold;refresh();}
     void quickEdit(){
-        if(running||full||screen!=PRACTICE||quick)return;
+        if(running||full||screen!=PRACTICE||quick||band.active()||band.keys())return;
         if(score.hasDraft()){navigate(EDIT);hint(tr("已恢复上次编辑草稿","Draft restored"));return;}
         score.beginSession();quick=true;score.allowPitch(true);status.setVisibility(View.GONE);ui.update();
     }
     void endQuick(){if(!quick)return;quick=false;audio.stop();score.endSession(true);score.allowPitch(false);ui.update();}
     void step(int dir){score.select(score.index()+dir);ui.update();preview();}
     void preview(){int n=score.target();audio.stop();if(n!=0)audio.preview(score,n,violin,reference);}
-    void voice(){stop();violin=!violin;library.edit().putBoolean("violin",violin).apply();refresh();}
+    void voice(){if(band.ready()){band.swap();return;}stop();violin=!violin;library.edit().putBoolean("violin",violin).apply();refresh();}
     void value(String key,int n){score.setValue(key,n);if(key.equals("ticks"))score.focus(-1,-1);ui.update();}
     void pickValue(String key,String[] names){
         String[] choices=names.clone();choices[0]=tr("清除","Clear");
@@ -287,17 +301,22 @@ public class Main extends Activity {
     void saveProgress(){
         if(!available(id))return;
         int cursor=score.index();
-        device.edit().putInt("cursor:"+id,cursor).putInt("bar:"+id,score.barNumber(cursor)).apply();
+        SharedPreferences.Editor out=device.edit().putInt("cursor:"+id,cursor).putInt("bar:"+id,score.barNumber(cursor));
+        if(score.data().duetPart>=0&&screen==PRACTICE&&!quick){
+            out.putInt("rangeA:"+id,start).putInt("rangeB:"+id,end).putBoolean("loop:"+id,loop);
+        }
+        out.apply();
     }
     private void applyTempo(){
         int local=CatalogStore.tempo(this,id);
         bpm=local==0?library.getInt("tempo",80):local;
     }
-    private void loadScore(String key,boolean resume,boolean visit){
-        stop();endQuick();write(false);screen=PRACTICE;full=fold=false;id=key;
+    private void loadScore(String key,boolean resume,boolean visit){loadScore(key,resume,visit,null);}
+    private void loadScore(String key,boolean resume,boolean visit,Duet parsed){
+        stop();take.clear();record=false;requested=0;band.reset();loop=false;endQuick();write(false);screen=PRACTICE;full=fold=false;id=key;
         draftPending=proofPending=false;
         if(emptyLibrary!=null){page.removeView(emptyLibrary);emptyLibrary=null;}
-        score.load(id,null);files.show(0,false);
+        score.load(id,null);files.show(0,false);score.setVisibility(View.VISIBLE);
         if(id==null){
             // No synthetic key: no ghost score in preferences, backups, or recent items.
             start=end=-1;library.edit().remove("last").apply();
@@ -311,7 +330,18 @@ public class Main extends Activity {
         library.edit().putString("last",id).apply();
         if(visit||!device.contains("recent:"+id))device.edit().putLong("recent:"+id,System.currentTimeMillis()).apply();
         if(resume)score.select(device.getInt("cursor:"+id,0));
-        applyTempo();resetSelection();
+        band.load(id,parsed);applyTempo();resetSelection();
+        if(score.data().duetPart>=0&&!band.piano&&(!resume||!device.contains("cursor:"+id))){
+            int first=score.firstSound(0,score.size()-1);if(first<score.size())score.select(first);
+        }
+        if(score.data().duetPart>=0&&resume){
+            start=device.getInt("rangeA:"+id,-1);end=device.getInt("rangeB:"+id,-1);loop=device.getBoolean("loop:"+id,false);
+            if(hasRange())score.range(start,end);else start=end=-1;
+            refresh();
+        }
+    }
+    void openDuet(String key,Duet duet,boolean piano){
+        device.edit().putBoolean("piano:"+key,piano).apply();loop=false;loadScore(key,false,true,duet);
     }
     void open(String key){loadScore(key,false,true);}
     private void offerDraft(boolean proof){
@@ -354,12 +384,13 @@ public class Main extends Activity {
     }
     void refresh(){
         if(id==null)return;
+        band.sync();
         score.allowPitch(!running&&!writing&&(editing()||quick));ui.render();
     }
     boolean hasRange(){return start>=0&&end>=start&&end<score.size();}
     void resetSelection(){start=end=-1;score.range(-1,-1);score.focus(-1,-1);refresh();}
     private void markRange(){
-        score.range(start,end);if(screen==PHRASE)score.focus(start,end);score.select(start);refresh();
+        band.forgetPosition();score.range(start,end);if(screen==PHRASE)score.focus(start,end);score.select(start);refresh();
     }
     void selectBar(){
         stop();start=score.barStart(score.index());end=score.barEnd(score.index());markRange();
@@ -434,9 +465,10 @@ public class Main extends Activity {
         Spinner sub=spinner(form,tr("节拍细分","Subdivision"),new String[]{tr("不细分","None"),tr("每拍 2 次","2 per beat"),tr("每拍 3 次","3 per beat"),tr("每拍 4 次","4 per beat")},division-1);
         Spinner step=spinner(form,tr("循环提速","Loop speedup"),new String[]{tr("关闭","Off"),tr("每轮 +2 BPM","+2 BPM per loop"),tr("每轮 +5 BPM","+5 BPM per loop"),tr("每轮 +10 BPM","+10 BPM per loop")},speedStep==0?0:speedStep==2?1:speedStep==5?2:3);
         Spinner hz=spinner(form,tr("标准 A","A4 reference"),new String[]{"440 Hz","441 Hz","442 Hz","443 Hz"},reference-440);
+        CheckBox cue=new CheckBox(this);cue.setText(tr("合练入拍提醒","Duet entry cues"));cue.setChecked(band.remind);form.addView(cue);
         CheckBox clicks=new CheckBox(this);clicks.setText(tr("播放时伴拍","Click during playback"));clicks.setChecked(click);form.addView(clicks);
         new AlertDialog.Builder(this).setTitle(tr("练习设置","Practice settings")).setView(scroll(form)).setNegativeButton(tr("取消","Cancel"),null).setPositiveButton(tr("应用","Apply"),(d,i)->{
-            score.spacingMode(spacing.getSelectedItemPosition());
+            band.reminders(cue.isChecked());score.spacingMode(spacing.getSelectedItemPosition());
             int tempo=30+speed.getProgress(),ref=440+hz.getSelectedItemPosition(),count=pre.getSelectedItemPosition(),parts=1+sub.getSelectedItemPosition();
             int increase=new int[]{0,2,5,10}[step.getSelectedItemPosition()];
             if(tempo!=bpm||ref!=reference||count!=preBars||parts!=division||increase!=speedStep||click!=clicks.isChecked()){
@@ -453,36 +485,100 @@ public class Main extends Activity {
         status.setVisibility(View.VISIBLE);
         status.postDelayed(hideHint,2600);
     }
-    void stop(){
+    void toggleClick(){
+        click=!click;audio.click(click);library.edit().putBoolean("click",click).apply();
+    }
+    void adjustTempo(int delta){
+        bpm=ScoreData.bound(bpm+delta,30,240);CatalogStore.setTempo(this,id,bpm);refresh();
+    }
+    void toStart(){score.select(hasRange()?start:0);band.forgetPosition();refresh();}
+    void countIn(int beats){
+        if(!running)return;
+        if(beats>0)ui.liveStatus(tr("预备  ","Ready  ")+beats);else ui.update();
+    }
+    void arm(){
+        record=!record;refresh();
+        if(record)hint(tr("仅临时保留本次录音，不上传。建议戴耳机。","Temporary recording only. Not uploaded. Use headphones."));
+    }
+    private void retry(int first,int last,boolean follow){
+        if(id==null||first<0||last<first||last>score.barNumber(score.size()-1))return;
+        stop();record=false;band.together=!follow&&band.ready();
+        if(band.ready()&&band.piano!=(!follow&&take.playedPiano()))band.swap();
+        score.selectBar(first);start=score.index();score.selectBar(last);end=score.barEnd(score.index());markRange();
+        if(follow)requestMic(2);else if(band.active())duet(false);
+    }
+    void stop(){endPlayback(false);}
+    void stopByUser(){endPlayback(true);}
+    private void endPlayback(boolean review){
         boolean wasRunning=running;session++;audio.stop();mic.stop();mode=0;running=false;echo=false;
-        if(wasRunning){score.setEnabled(true);refresh();status.setVisibility(View.GONE);}
+        if(wasRunning)status.setVisibility(View.GONE);
+        if(recording&&review)take.finish(true);else take.cancel();
+        recording=recordPass=duetPlaying=false;playedBar=-1;band.status="";
+        if(wasRunning){score.setEnabled(true);refresh();}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
-    void restart(){boolean listen=echo,follow=following,metro=metronome;stop();score.select(from);if(follow)requestMic(listen?3:2);else demo(metro);}
+    void restart(){
+        boolean listen=echo,follow=following,metro=metronome,multi=duetPlaying,mix=both;
+        int tick=initialTick;stop();score.select(from);band.forgetPosition();
+        if(multi&&band.ready()){band.seek(tick);playParts(mix,!band.active());}
+        else if(follow)requestMic(listen?3:2);else demo(metro);
+    }
     private void prepare(){
         stop();endQuick();write(false);running=true;score.allowPitch(false);score.setEnabled(false);refresh();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        from=hasRange()?start:score.index();to=hasRange()?end:score.size()-1;
+        from=score.index();to=hasRange()?end:score.size()-1;
+        if(hasRange()&&(from<start||from>end)){from=start;score.select(start);band.forgetPosition();}
         practiceTempo=bpm;round=1;
     }
     void demo(boolean metro){
+        if(!metro&&band.ready()){playParts(false,true);return;}
         metronome=metro;following=false;prepare();int token=session;
-        audio.play(score,bpm,score.beats(),score.unit(),violin,click,loop,metro,from,to,preBars,division,speedStep,reference,()->{
+        audio.playRange(score,bpm,score.beats(),score.unit(),violin,click,loop,metro,from,to,preBars,division,speedStep,reference,hasRange()?start:0,()->{
             if(token!=session)return;stop();score.select(from);hint(tr("示范结束 · 可再听或跟练","Demo finished · Replay or play along"));
         });
         String instrument=violin?tr("小提琴","Violin"):tr("钢琴","Piano");
         hint(metro?tr("节拍器 · "+bpm+" BPM · 每拍 "+division+" 次","Metronome · "+bpm+" BPM · "+division+"/beat"):
                 instrument+tr("示范 · "," demo · ")+(from+1)+"–"+(to+1)+(loop?tr(" · 循环 +"," · Loop +")+speedStep:""));
     }
+    void duet(boolean mix){
+        if(!band.active()||running)return;
+        if(!mix&&record&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0){
+            requested=4;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},12);return;
+        }
+        playParts(mix,false);
+    }
+    private void playParts(boolean mix,boolean solo){
+        following=metronome=false;prepare();int token=session;
+        both=mix;duetPlaying=true;initialTick=band.position();
+        recordPass=record&&!mix&&!solo;if(recordPass)record=false;
+        boolean keys=solo?band.piano:!band.piano;
+        status.setVisibility(View.GONE);refresh();
+        audio.playDuet(score,band.music,bpm,initialTick,band.time(to+1),band.time(hasRange()?start:0),
+            mix||keys,mix||!keys,solo?100:band.volume,click,loop,preBars,division,speedStep,reference,tick->{
+                if(session!=token)return;
+                band.cursor(tick,mix);
+                if(tick>=0&&recordPass){
+                    if(!recording){recording=true;take.start(false);}
+                    markTake();
+                }
+            },()->{if(session==token&&recording){take.newPass();playedBar=-1;}},()->{
+                if(session!=token)return;
+                band.seek(initialTick);stopByUser();
+            });
+    }
+    private void markTake(){
+        int bar=score.barNumber(score.index());
+        if(recording&&bar!=playedBar){take.mark(bar);playedBar=bar;}
+    }
     void requestMic(int task){
-        stop();
-        endQuick();
+        stop();endQuick();
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0){
             requested=task;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},12);return;
         }
         if(task==1){tuning();return;}
+        if(task==4){duet(false);return;}
         following=true;metronome=false;prepare();echo=task==3;
-        if(echo&&!hasRange()){from=score.barStart(score.index());to=score.barEnd(score.index());}
+        if(echo){if(hasRange())from=start;else{from=score.barStart(score.index());to=score.barEnd(score.index());}}
         if(firstSound(from)>to){stop();hint(tr("所选片段只有休止符","The selection contains only rests"));return;}
         if(echo)listenFirst();else follow();
     }
@@ -498,6 +594,7 @@ public class Main extends Activity {
     }
     private void follow(){
         practice.reset();mode=2;refresh();score.select(firstSound(from));hint(tr("轮到你 · 请拉 ","Your turn · Play ")+TunerView.name(score.target()));
+        if(record&&!echo){record=false;recording=recordPass=true;take.start(true);markTake();refresh();ui.liveStatus(tr("跟练中","Play along"));}
         mic.start(f->{
             if(mode!=2)return;
             if(f<0){stop();hint(tr("麦克风不可用，请检查权限或占用","Microphone unavailable. Check permissions or other apps."));return;}
@@ -515,10 +612,12 @@ public class Main extends Activity {
         int i=score.index();
         if(i>=from&&i<=to)while(i<to&&score.tied(i))i++;
         int next=firstSound(i<from||i>to?from:i+1);
-        if(next<=to){score.select(next);hint(tr("下一音 · ","Next note · ")+TunerView.name(score.target()));return;}
-        if(!loop){stop();score.select(from);hint(tr("已完成本段 · "+round+" 轮","Section complete · Round "+round));return;}
+        if(next<=to){score.select(next);markTake();hint(tr("下一音 · ","Next note · ")+TunerView.name(score.target()));return;}
+        if(!loop){score.select(from);stopByUser();hint(tr("已完成本段 · "+round+" 轮","Section complete · Round "+round));return;}
         round++;practiceTempo=Math.min(240,practiceTempo+speedStep);
-        if(echo)listenFirst();else{score.select(firstSound(from));hint(tr("第 "+round+" 轮 · ","Round "+round+" · ")+TunerView.name(score.target()));}
+        if(!echo){int restart=hasRange()?start:0;if(firstSound(restart)<=to)from=restart;}
+        if(recording){take.newPass();playedBar=-1;}
+        if(echo)listenFirst();else{score.select(firstSound(from));markTake();hint(tr("第 "+round+" 轮 · ","Round "+round+" · ")+TunerView.name(score.target()));}
     }
     void skip(){if(mode==2){practice.reset();nextSound();}else{stop();score.advance();}}
     private void tuning(){
@@ -526,18 +625,20 @@ public class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         int task=requested;requested=0;
-        if(code==12&&results.length>0&&results[0]==0&&task!=0)requestMic(task);
+        if(code!=12||task==0||id==null||isFinishing()||isDestroyed())return;
+        if(results.length>0&&results[0]==0)requestMic(task);
         else if(task==1)tuning();
-        else hint(tr("调音和跟练需要麦克风权限","Allow microphone access to tune and play along."));
+        else if(task==4){record=false;refresh();hint(tr("未授权录音，仍可不录音合练","Recording denied. Duet is available without recording."));}
+        else{record=false;refresh();hint(tr("调音和跟练需要麦克风权限","Allow microphone access to tune and play along."));}
     }
     @Override protected void onResume(){super.onResume();CloudSync.resume(this);}
     @Override protected void onPause(){
         if(tuner!=null&&tuner.isShowing())tuner.dismiss();
         saveProgress();CloudSync.flush(this);
-        stop();super.onPause();
+        stop();if(requested==0&&record){record=false;refresh();}super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle b){
-        saveProgress();files.saveImport(b);
+        saveProgress();files.saveImport(b);band.save(b);
         if(screen==PROOF)ui.saveReview(b);
         b.putBoolean("draftPending",draftPending);b.putBoolean("proofPending",proofPending);
         b.putInt("screen",screen);b.putBoolean("full",full);b.putBoolean("quick",quick);b.putBoolean("fold",fold);b.putBoolean("writing",writing);b.putInt("requested",requested);
@@ -547,7 +648,7 @@ public class Main extends Activity {
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);if(result==RESULT_OK)files.result(req,data);else files.cancelImport();
     }
-    @Override protected void onDestroy(){CatalogScreen.release(this);CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
+    @Override protected void onDestroy(){take.clear();band.reset();CatalogScreen.release(this);CloudSync.unwatch(this);ui.proof.release();super.onDestroy();}
     private void help(){
         message(tr("琴伴 · 离线练习室","ViolinMate · Practice guide"),
             tr("曲库：导入 MusicXML 或 MXL 乐谱，或新建空谱。在「更多 → 文件、导入与导出」中导出乐谱或关联原图。",
@@ -560,6 +661,8 @@ public class Main extends Activity {
                "Tuner: Turn on the mic and play an open string. The green zone is ±5 cents. Aim for the center line.")
             +"\n\n"+tr("跟练：音高在 ±25 音分内保持约 0.2 秒前进，重复音请停弓，休止自动跳过。听一句：按选区先示范后模仿，不评节奏。",
                "Play along: Hold the note within ±25 cents for about 0.2 seconds to advance. Stop the bow between repeated notes. Rests are skipped. Listen: Hear the selected phrase, then repeat it. Rhythm is not scored.")
+            +"\n\n"+tr("合练：导入钢琴与小提琴的双分谱后点合练，点乐器交换角色。节拍声可随时开关。录音默认关闭；主动开启后仅在本次会话临时保留，换曲或退出会清除。外放可能录入伴奏，建议戴耳机。",
+                "Duet: Import a piano and violin score. Tap the instrument to swap roles. Toggle the click anytime. Optional recording is temporary and cleared on song change or exit. Use headphones to avoid recording the backing track.")
             +"\n\n"+tr("同步：在更多或曲库中连接 Nextcloud，资料更改后自动备份。换设备时请选择版本并合并恢复，不会替换本机曲目。语言可在更多中设置。",
                "Nextcloud: Connect in More or Library to back up changes. On another device, choose a version and merge it without replacing local scores. Change language in More.")
             +"\n\n"+tr("里丁 Op.35 第 5–8 小节摘编自 Mutopia #1781，Michael Fischer v. Mollard © 2011，CC BY 4.0，原页脚另标 3.0。",

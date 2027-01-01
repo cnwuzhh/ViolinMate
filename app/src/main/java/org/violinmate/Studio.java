@@ -93,16 +93,23 @@ final class Studio {
             if(wide)fixed(nav,tr("全屏","Full screen"),80,()->a.fullscreen(true));
             fixed(nav,tr("更多","More"),wide?54:41,a::more);
         }
-        boolean info=!wide||!shortWindow||proofing;
+        boolean info=!wide||!shortWindow||proofing||a.band.ready()||a.take.available();
         LinearLayout line=info?addRow(top):null;title=caption("",wide?19:16);title.setTypeface(Typeface.DEFAULT_BOLD);subtitle=caption("",13);subtitle.setTextColor(0xff526d69);
         if(info){
             line.setPadding(dp(wide?14:4),0,dp(wide?14:4),0);line.addView(title,flex());if(wide)line.addView(subtitle);
             if(proofing){outline(fixed(line,tr("原图","Source"),53,this::pages));fixed(line,tr("复位","Reset"),47,proof::resetZoom);}
             if(edit)outline(fixed(line,a.fold?tr("展开属性","Show tools"):tr("收起属性","Hide tools"),75,a::fold));
-            else if(!a.running){if(a.screen==PRACTICE)active(fixed(line,tr("快改","Quick"),54,a::quickEdit),true);outline(fixed(line,a.hasRange()?tr("改选段","Range"):tr("选段","Select"),64,a::chooseRange));}
+            else if(!a.running){
+                if(a.screen==PRACTICE&&a.take.available())outline(fixed(line,tr("回放","Replay"),wide?70:50,a.take::show));
+                if(a.band.active()){
+                    outline(fixed(line,a.band.displayName()+" ▾",wide?126:88,a.band::cycle));
+                }else if(a.screen==PRACTICE&&!a.band.keys())active(fixed(line,tr("快改","Quick"),54,a::quickEdit),true);
+                outline(fixed(line,a.hasRange()?tr("改选段","Range"):tr("选段","Select"),wide?72:54,a::chooseRange));
+                if(a.band.active())active(fixed(line,tr("返回单练","Solo"),wide?92:62,a.band::toggle),true);
+            }
         }
         previous=next=header=null;
-        if(edit)editorDock();else practiceDock();
+        if(edit)editorDock();else if(a.band.active()&&!a.running)duetDock();else practiceDock();
         int topSpace=a.full?0:(info?96:48),bottomSpace=a.full?0:48*bottom.getChildCount();
         int side=edit&&!a.fold&&wide?Math.min(308,a.getResources().getConfiguration().screenWidthDp/3):0;
         int below=edit&&!a.fold&&!wide?Math.min(248,a.getResources().getConfiguration().screenHeightDp/3):0;
@@ -112,9 +119,10 @@ final class Studio {
         panelParams.setMargins(0,wide?dp(topSpace):0,0,dp(bottomSpace));panel.setLayoutParams(panelParams);
         boolean horizontal=proofing?shortWindow:a.original.getVisibility()==View.VISIBLE&&wide;
         desk.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
-        for(View v:new View[]{proof,a.original,score})v.setLayoutParams(new LinearLayout.LayoutParams(horizontal?0:-1,horizontal?-1:0,1));
+        for(View v:new View[]{proof,a.original,score,a.band.sheet})v.setLayoutParams(new LinearLayout.LayoutParams(horizontal?0:-1,horizontal?-1:0,1));
         proof.setVisibility(proofing?View.VISIBLE:View.GONE);score.setBackgroundColor(Color.WHITE);
         if(!proofing&&proofPage>=0){proof.release();proofPage=-1;}
+        a.band.render();
         a.status.setTranslationY(-dp(bottomSpace+4));update();
     }
     private void practiceDock(){
@@ -128,24 +136,82 @@ final class Studio {
                 if(j>=first&&j<=last)active(b,true);else outline(b);
             }
         }
-        if(!wide&&!a.running&&!shortWindow){LinearLayout settings=addRow(bottom);speed(settings);voice(settings);loop(settings);key(settings,tr("全屏","Full screen"),()->a.fullscreen(true));}
+        boolean narrow=!wide||a.getResources().getConfiguration().screenWidthDp<940;
+        if(narrow&&!a.running&&!shortWindow){
+            LinearLayout settings=addRow(bottom);speed(settings);beat(settings);voice(settings);loop(settings);
+            if(!phrase&&!a.band.keys())record(settings);
+            if(!wide)key(settings,tr("全屏","Full screen"),()->a.fullscreen(true));
+        }
         LinearLayout play=addRow(bottom);play.setPadding(dp(wide?14:4),0,dp(wide?14:4),0);
         if(a.running){
+            if(a.mode!=2&&!a.metroOnly())beat(play);
+            if(a.recordPass){TextView rec=caption(tr("● 录音","● REC"),13);rec.setTextColor(0xffb63d32);play.addView(rec);}
             if(wide)space(play);
-            key(play,tr("重来","Restart"),a::restart);if(a.mode==2)key(play,tr("跳过","Skip"),a::skip);
-            Button stop=key(play,tr("停止","Stop"),a::stop);stop.setTextColor(Color.WHITE);stop.setBackground(shape(0xffb63d32));if(wide)space(play);return;
+            if(!a.recordPass)key(play,tr("重来","Restart"),a::restart);
+            if(a.mode==2)key(play,tr("跳过","Skip"),a::skip);
+            Button stop=key(play,tr("停止","Stop"),a::stopByUser);stop.setTag("stopPractice");stop.setTextColor(Color.WHITE);stop.setBackground(shape(0xffb63d32));if(wide)space(play);return;
         }
-        if(wide){speed(play);voice(play);if(shortWindow)key(play,tr("选段","Select"),a::chooseRange);space(play);}
-        if(!wide&&shortWindow)speed(play);
+        if(!narrow||shortWindow){
+            speed(play);beat(play);if(wide||a.band.ready())voice(play);
+            if(shortWindow&&wide&&!a.band.ready()&&!a.take.available())key(play,tr("选段","Select"),a::chooseRange);
+            if(!phrase&&!a.band.keys())record(play);
+        }
         if(phrase)enable(key(play,tr("上一句",wide?"Prev phrase":"Prev"),()->a.adjacent(-1)),a.start>0);
-        else if(shortWindow&&wide)key(play,tr("快改","Quick"),a::quickEdit);
+        else if(shortWindow&&wide&&!a.band.ready())key(play,tr("快改","Quick"),a::quickEdit);
         if(phrase)primary(key(play,tr("听一句","Listen"),()->a.requestMic(3)));else outline(key(play,tr("示范","Demo"),()->a.demo(false)));
         if(phrase)enable(key(play,tr("下一句",wide?"Next phrase":"Next"),()->a.adjacent(1)),a.end<score.size()-1);
-        Button follow=key(play,tr("跟练","Play along"),()->a.requestMic(2));if(!phrase)primary(follow);
-        if(wide){space(play);if(!phrase)key(play,tr("本小节","This bar"),a::selectBar);key(play,tr("回首","To start"),()->score.select(a.hasRange()?a.start:0));loop(play);}
+        if(!a.band.keys()){
+            Button follow=key(play,tr("跟练","Play along"),()->a.requestMic(2));follow.setTag("follow");if(!phrase)primary(follow);
+        }
+        if(a.band.ready()){
+            Button duet=key(play,tr("合练","Duet"),a.band::toggle);duet.setTag("duet");active(duet,true);
+        }else if(!a.band.problem.isEmpty()&&a.screen==PRACTICE){
+            key(play,tr("检查伴奏","Check part"),()->a.message(tr("暂不能合练","Duet unavailable"),a.band.problem));
+        }
+        if((wide||a.band.ready())&&!phrase)key(play,tr("本小节","This bar"),a::selectBar);
+        if(wide||a.band.ready())key(play,tr("回首","To start"),a::toStart);
+        if(!narrow||shortWindow)loop(play);
+    }
+    private void record(LinearLayout row){
+        Button toggle=key(row,tr("录音","Record"),a::arm);toggle.setTag("record");active(toggle,a.record);
+        toggle.setContentDescription(a.record?tr("本次录音已开启","Recording armed"):tr("本次录音已关闭","Recording off"));
+    }
+    private void beat(LinearLayout row){
+        Button b=key(row,"",a::toggleClick);b.setTag("beatSound");
+        Runnable label=()->{b.setText(a.click?tr("节拍声开","Click on"):tr("节拍声关","Click off"));active(b,a.click);};
+        label.run();b.setOnClickListener(v->{a.toggleClick();label.run();});
+    }
+    private void duetDock(){
+        Ensemble band=a.band;
+        boolean stacked=a.getResources().getConfiguration().screenWidthDp<1050;
+        LinearLayout tools=addRow(bottom);tools.setPadding(dp(4),0,dp(4),0);
+        fixed(tools,"−",40,()->a.adjustTempo(-1));
+        Button tempo=key(tools,a.bpm+" BPM",a::settings);tempo.setTag("duetTempo");
+        fixed(tools,"+",40,()->a.adjustTempo(1));beat(tools);
+        Button role=key(tools,(wide?(band.piano?tr("我弹钢琴","I play piano"):tr("我拉小提琴","I play violin")):band.instrument(band.piano))+" ⇄",band::swap);
+        active(role,true);role.setTag("swapRole");
+        if(wide)tools.addView(caption(band.instrument(!band.piano)+tr("伴奏"," backing"),13));
+        SeekBar volume=new SeekBar(a);volume.setTag("backingVolume");volume.setMax(100);volume.setProgress(band.volume);
+        volume.setContentDescription(tr("伴奏音量","Backing volume"));tools.addView(volume,new LinearLayout.LayoutParams(0,dp(46),wide?1.65f:1.1f));
+        TextView percent=caption(band.volume+"%",13);if(wide)tools.addView(percent);
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar v,int n,boolean user){percent.setText(n+"%");if(user)band.volume(n);}
+            public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){}
+        });
+        LinearLayout play=stacked?addRow(bottom):tools;
+        outline(key(play,tr("听合奏","Hear both"),()->a.duet(true)));
+        Button begin=key(play,tr("开始合练","Start duet"),()->a.duet(false));primary(begin);begin.setTag("startDuet");
+        ((LinearLayout.LayoutParams)begin.getLayoutParams()).weight=1.5f;
+        record(play);key(play,tr("本小节","This bar"),a::selectBar);key(play,tr("回首","To start"),a::toStart);loop(play);
+    }
+    void liveStatus(String value){
+        String text=value;
+        if(wide&&subtitle.getParent()!=null){subtitle.setTextColor(TEAL);subtitle.setText(text);}
+        else if(title.getParent()!=null)title.setText(text);
+        else a.hint(text);
     }
     private void speed(LinearLayout row){key(row,a.bpm+" BPM",a::settings);}
-    private void voice(LinearLayout row){key(row,a.violin?tr("小提琴","Violin"):tr("钢琴","Piano"),a::voice);}
+    private void voice(LinearLayout row){key(row,a.band.ready()?a.band.instrument(a.band.piano)+" ⇄":a.violin?tr("小提琴","Violin"):tr("钢琴","Piano"),a::voice);}
     private void loop(LinearLayout row){active(key(row,tr("循环","Loop"),()->{a.loop=!a.loop;render();}),a.loop);}
     private void editorDock(){
         LinearLayout l=addRow(bottom);

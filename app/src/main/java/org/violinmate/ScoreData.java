@@ -68,6 +68,7 @@ final class ScoreData {
     final ArrayList<Stroke> ink=new ArrayList<>();
     int beats=4,unit=4,fifths;
     String movement="",tempoText="";
+    int duetPart=-1; // lead index in the retained MusicXML; -1 means no linked accompaniment
     int sourceTempo; // MusicXML tempo is always in quarters/minute
     void writeXml(java.io.OutputStream out,String title,String composer,String opus,int practiceBpm,boolean compressed)throws java.io.IOException{
         MusicXml.Song meta=new MusicXml.Song();meta.composer=composer;meta.opus=opus;
@@ -177,6 +178,7 @@ final class ScoreData {
                     .put("notes",data).put("ink",strokes);
             if(!movement.isEmpty())result.put("movement",movement);
             if(!tempoText.isEmpty())result.put("tempoText",tempoText);
+            if(duetPart>=0)result.put("duetPart",duetPart);
             if(sourceTempo>0)result.put("sourceTempo",sourceTempo);
             return result.toString();
         } catch(JSONException impossible) { throw new IllegalStateException(impossible); }
@@ -196,6 +198,7 @@ final class ScoreData {
             if(doc.getInt("v")!=2)throw new JSONException("Unknown score version");
             result.meter(doc.getInt("beats"),doc.getInt("unit"),doc.getInt("fifths"));
             result.movement=doc.optString("movement","");result.tempoText=doc.optString("tempoText","");
+            result.duetPart=doc.optInt("duetPart",-1);
             result.sourceTempo=doc.optInt("sourceTempo",0);
             JSONArray rows=doc.getJSONArray("notes"),strokes=doc.getJSONArray("ink");
             for(int i=0;i<rows.length();i++) {

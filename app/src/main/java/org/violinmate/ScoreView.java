@@ -26,6 +26,14 @@ public class ScoreView extends View {
     private final ArrayDeque<Change> future=new ArrayDeque<>();
     private int focusFirst=-1,focusLast=-1;
     public Runnable longNote;
+    java.util.function.IntConsumer countListener;
+    void countIn(int beatsRemaining){if(countListener!=null)countListener.accept(beatsRemaining);}
+    // UI thread only. Do not retain mutable notes in a player or a renderer.
+    ScoreData data(){return score;}
+    void linkPart(int part){
+        if(inSession()||hasDraft()||key==null)throw new IllegalStateException();
+        score.duetPart=part;prefs.edit().putString(key,score.encode()).apply();
+    }
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private int holdIndex=-1;
     private boolean held;
@@ -324,7 +332,11 @@ public class ScoreView extends View {
     boolean tied(int i){return i>=0&&i<size()&&score.notes.get(i).tie;}
     int[][] performance(){
         int[][] rows=notes();
-        for(int i=0;i<rows.length;i++)if(tied(i))rows[i]=new int[]{rows[i][0],rows[i][1],1};
+        for(int i=0;i<rows.length;i++){
+            Note n=score.notes.get(i);
+            if(n.slur)rows[i]=new int[]{n.pitch,n.ticks,n.tie?1:0,1};
+            else if(n.tie)rows[i]=new int[]{n.pitch,n.ticks,1};
+        }
         return rows;
     }
     public int[][] fullNotes() {
